@@ -1,0 +1,37 @@
+{
+  "name": "ai-feature-starter-server",
+  "version": "0.1.0",
+  "description": "AI feature starter: a reusable agent core (src/core) with pluggable domains (src/domains)",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "tsx watch --env-file=.env src/server.ts",
+    "start": "tsx --env-file=.env src/server.ts",
+    "start:container": "tsx src/server.ts",
+    "ask": "tsx --env-file=.env src/cli.ts",
+    "typecheck": "tsc --noEmit",
+    "eval:sync": "tsx --env-file=.env src/core/evals/sync.ts",
+    "eval": "tsx --env-file=.env src/core/evals/run.ts",
+    "rag:index": "tsx --env-file=.env src/core/rag/cli.ts",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "langsmith": "^0.3.0",
+    "openai": "^6.0.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}

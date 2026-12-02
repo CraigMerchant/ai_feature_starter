@@ -1,0 +1,23 @@
+{
+  "name": "ai-feature-starter",
+  "private": true,
+  "description": "AI Feature Starter: a reusable agent core with pluggable domains. Express API (server/) and React app (client/)",
+  "scripts": {
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install",
+    "server": "npm --prefix server run dev",
+    "client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server start",
+    "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck",
+    "test": "npm --prefix server test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "ask": "npm --prefix server run ask --",
+    "rag:index": "npm --prefix server run rag:index",
+    "eval:sync": "npm --prefix server run eval:sync",
+    "eval": "npm --prefix server run eval --"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.1"
+  }
+}

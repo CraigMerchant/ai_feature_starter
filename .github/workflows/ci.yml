@@ -1,0 +1,107 @@
+# Tests, a build and a Docker build on every push and pull request, and evals on
+# pull requests. See "Tests and CI" in the README.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Typecheck, test and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+            client/package-lock.json
+      - name: Formatting
+        run: |
+          npm ci
+          npm run format:check
+      - name: Server
+        working-directory: server
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Web app
+        working-directory: client
+        run: |
+          npm ci
+          npm run build
+
+  docker:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # Real model calls, so only on pull requests (and by hand), and only when the
+  # repository has the secrets. A pull request that makes answers worse fails here.
+  evals:
+    name: Evals (${{ matrix.domain }})
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        domain: [shop, funds, helpdesk, salesinsights, claims, scheduling, gym, themeparkatlas]
+    env:
+      DOMAIN: ${{ matrix.domain }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
+      LANGSMITH_TRACING: "true"
+      LANGSMITH_PROJECT: ai-feature-starter-ci
+      # One model keeps each run to about a cent. Compare models with `npm run eval` locally.
+      EVAL_MODELS: ${{ vars.CI_EVAL_MODEL || 'deepseek/deepseek-v4.1-flash-1017' }}
+      EVAL_MIN_CORRECTNESS: ${{ vars.EVAL_MIN_CORRECTNESS || '0.8' }}
+      EVAL_MIN_GUARD: ${{ vars.EVAL_MIN_GUARD || '1' }}
+      EVAL_MIN_FIELDS: ${{ vars.EVAL_MIN_FIELDS || '0.8' }}
+    steps:
+      - name: Check for API keys
+        id: keys
+        run: |
+          if [ -z "$OPENROUTER_API_KEY" ] || [ -z "$LANGSMITH_API_KEY" ]; then
+            echo "::notice::Skipping evals: add OPENROUTER_API_KEY and LANGSMITH_API_KEY as repository secrets to run them."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.keys.outputs.skip != 'true'
+      - uses: actions/setup-node@v4
+        if: steps.keys.outputs.skip != 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Run evals
+        if: steps.keys.outputs.skip != 'true'
+        working-directory: server
+        run: |
+          npm ci
+          touch .env          # the scripts read .env; in CI everything comes from the environment
+          npm run rag:index
+          npm run eval:sync
+          npm run eval

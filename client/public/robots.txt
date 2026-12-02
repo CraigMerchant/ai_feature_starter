@@ -1,0 +1,6 @@
+# This demo is kept out of search results with "noindex" (the meta tag in
+# index.html and the X-Robots-Tag header in _headers), not by blocking crawlers
+# here. Search engines have to be able to fetch a page to see its noindex: if
+# robots.txt blocked them, a linked page could still be listed by its address.
+User-agent: *
+Disallow:

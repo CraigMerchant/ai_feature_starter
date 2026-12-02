@@ -1,0 +1,10 @@
+# Keep secrets, local builds and caches out of the image.
+**/node_modules
+**/dist
+**/.env
+**/rag-index.json
+**/.DS_Store
+.git
+**/*.db
+**/*.db-wal
+**/*.db-shm

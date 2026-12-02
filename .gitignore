@@ -1,0 +1,16 @@
+node_modules
+.env
+dist
+.DS_Store
+# Built by npm run rag:index; rebuild rather than commit (it can hold copies of private data)
+rag-index.json
+# Local feedback logs (FEEDBACK_LOG) can hold what visitors typed
+*.jsonl
+
+# TypeScript build info
+*.tsbuildinfo
+
+# The gym domain's SQLite database, made afresh on each start
+*.db
+*.db-wal
+*.db-shm

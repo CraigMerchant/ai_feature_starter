@@ -1,0 +1,15 @@
+# Runs the demo image locally, the way a container platform would.
+#   docker compose -f deploy/compose.yaml up --build
+# Then open http://localhost:4100. Secrets come from server/.env.
+services:
+  app:
+    build:
+      context: ..
+    ports:
+      - "4100:4100"
+    env_file:
+      - ../server/.env
+    environment:
+      DOMAINS: shop,funds,helpdesk,salesinsights,claims,scheduling,gym,themeparkatlas
+      ASK_RATE_LIMIT: "20"
+    restart: unless-stopped

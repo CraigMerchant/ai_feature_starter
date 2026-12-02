@@ -1,0 +1,6 @@
+# Generated or installed, never edited by hand
+node_modules
+dist
+package-lock.json
+**/rag-index.json
+*.jsonl
