@@ -738,7 +738,7 @@ so only compare experiments that came from the same sync.
 | `retrieval_hit`       | Cases with `expectedDocs`: the document search returned one of them                                                        |
 | `guard_correct`       | Refusal cases were blocked, and every other case got through                                                               |
 | `cites_source`        | Answers that must credit a source link to it                                                                               |
-| `finished`            | It answered within the limits                                                                                              |
+| `finished`            | It ended properly, with an answer or the guard's refusal, rather than running into a step, time or token limit             |
 | `steps`, `cost_usd`   | Model steps and OpenRouter cost per question                                                                               |
 | `task_checks`         | Tasks with a `grade` function: the result passed the task's own checks in code                                             |
 | `fields_correct`      | Tasks: the share of expected fields the result got right                                                                   |

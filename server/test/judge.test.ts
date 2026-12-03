@@ -31,4 +31,10 @@ describe("the eval judge", () => {
     assert.match(r.comment, /Not scored: the judge/);
     assert.equal(model.requests.length, 2);
   });
+
+  it("counts a refusal by the guard as finished, and a limit as not", async () => {
+    const { finished } = await import("../src/core/evals/graders.js");
+    const run = (stopReason: string) => finished({ outputs: { stopReason } }).score;
+    assert.deepEqual(["answered", "off_topic", "timeout", "max_iterations", "token_limit"].map(run), [1, 1, 0, 0, 0]);
+  });
 });

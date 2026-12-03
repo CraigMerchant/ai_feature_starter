@@ -195,9 +195,15 @@ export function usedExpectedTools(args: EvalArgs) {
 }
 
 /** Finished with an answer, inside the step and time limits. */
+/**
+ * It ended properly: with an answer, or with the topic guard's refusal. Not
+ * finishing means it ran into a limit (steps, time, tokens) or was cancelled.
+ * A wrong refusal is caught by correctness and guard_correct, not here.
+ */
 export function finished(args: EvalArgs) {
   const { out } = unpack(args);
-  return { key: "finished", score: out.stopReason === "answered" ? 1 : 0, comment: out.stopReason };
+  const ok = out.stopReason === "answered" || out.stopReason === "off_topic";
+  return { key: "finished", score: ok ? 1 : 0, comment: out.stopReason };
 }
 
 /** Numeric metrics, so the experiment comparison view can show them per model. */
