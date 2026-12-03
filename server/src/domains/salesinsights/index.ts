@@ -134,6 +134,7 @@ Rules:
   },
   ui: {
     title: "☕ Cobalt Coffee sales insights",
+    pattern: "Talk to your data: a safe query tool instead of model-written SQL, with every number from code.",
     subtitle:
       'An example "talk to your data" domain: questions about made-up sales figures, answered with a safe query tool.',
     placeholder: "e.g. Which product line grew fastest in 2026?",

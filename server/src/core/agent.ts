@@ -1,5 +1,6 @@
 import type OpenAI from "openai";
 import { addRedactionPatterns, redactionEnabled, redactText } from "./redact.js";
+import { currentUser, demoUser, hasRole, runAs, type User } from "./auth.js";
 import { APPROVED, CANCELLED, proposeAction, type ProposedAction } from "./actions.js";
 import { config, limits } from "./config.js";
 import { todayIn } from "./dates.js";
@@ -16,7 +17,9 @@ type Message = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 export interface AskResult {
   answer: string;
   model: string;
-  toolCalls: { name: string; args: unknown; error?: string }[];
+  toolCalls: ToolCallDetail[];
+  /** Each model call: how long it took, its tokens and cost, and the tools it asked for. */
+  steps: StepDetail[];
   iterations: number;
   stopReason: "answered" | "max_iterations" | "timeout" | "cancelled" | "off_topic" | "token_limit";
   usage: { promptTokens: number; completionTokens: number; costUsd: number | null };
@@ -29,6 +32,34 @@ export interface AskResult {
   /** Actions the model proposed, waiting for the person to approve them (see actions.ts). */
   actions: ProposedAction[];
 }
+
+export interface ToolCallDetail {
+  name: string;
+  args: unknown;
+  error?: string;
+  /** The model step that asked for it. */
+  step?: number;
+  ms?: number;
+  /** The start of what it returned, as JSON, for the web app's "How it worked" panel. */
+  output?: string;
+}
+
+export interface StepDetail {
+  step: number;
+  ms: number;
+  promptTokens: number;
+  completionTokens: number;
+  costUsd: number | null;
+  /** The tools this step asked for, in order. None means it answered. */
+  tools: string[];
+}
+
+/** How much of each tool's result the "How it worked" panel gets. */
+const OUTPUT_PREVIEW_CHARS = 1_500;
+const preview = (v: unknown) => {
+  const s = JSON.stringify(v) ?? "";
+  return s.length > OUTPUT_PREVIEW_CHARS ? `${s.slice(0, OUTPUT_PREVIEW_CHARS)}…` : s;
+};
 
 /** Proposed actions allowed per question, so a confused model can't fill the screen with cards. */
 const MAX_ACTIONS = 3;
@@ -56,6 +87,8 @@ export interface AskOptions {
   onEvent?: (event: AgentEvent) => void;
   /** Stops the run early, e.g. when the browser disconnects. */
   signal?: AbortSignal;
+  /** Who's asking. Default: the domain's demo user. Tools see them as currentUser(). */
+  user?: User;
 }
 
 export type Ask = (question: string, options?: AskOptions) => Promise<AskResult>;
@@ -82,7 +115,8 @@ export function createAgent(domain: Domain): Ask {
   const { tools, ragToolName, promptRules } = toolsetFor(domain);
   const hasActions = tools.some((t) => t.approval);
   const systemPrompt = domain.systemPrompt + promptRules + (hasActions ? `\n${actionRules}` : "");
-  const functionTools = tools.map(toFunctionTool);
+  // Each user is offered only the tools their roles allow.
+  const functionToolsFor = (user: User) => tools.filter((t) => hasRole(user, t.roles)).map(toFunctionTool);
   const guard = createGuard(domain);
   const labels = new Map(tools.filter((t) => t.label).map((t) => [t.name, t.label!]));
 
@@ -93,8 +127,10 @@ export function createAgent(domain: Domain): Ask {
       tool.name,
       tracer.trace(
         async (args: unknown, propose: (input: unknown) => ProposedAction): Promise<unknown> => {
+          const user = currentUser();
+          if (!hasRole(user, tool.roles)) throw new Error(`You don't have permission to use ${tool.name}.`);
           const input = tool.schema.parse(args);
-          if (!tool.approval) return tool.run(input);
+          if (!tool.approval) return tool.run(input, { user });
           const refused = await tool.approval.check?.(input);
           if (refused) throw new Error(refused);
           const action = propose(input);
@@ -113,6 +149,8 @@ export function createAgent(domain: Domain): Ask {
   const approvalTools = new Map(tools.filter((t) => t.approval).map((t) => [t.name, t]));
 
   async function ask(question: string, options: AskOptions = {}): Promise<AskResult> {
+    const user = currentUser();
+    const functionTools = functionToolsFor(user);
     const model = options.model ?? config.model();
     const llmModel = resolveModel(model);
     const emit = options.onEvent ?? (() => {});
@@ -142,6 +180,7 @@ export function createAgent(domain: Domain): Ask {
       answer: "",
       model,
       toolCalls: [],
+      steps: [],
       iterations: 0,
       stopReason: "max_iterations",
       usage: { promptTokens: 0, completionTokens: 0, costUsd: null },
@@ -152,7 +191,7 @@ export function createAgent(domain: Domain): Ask {
     };
     const propose = (name: string) => (input: unknown) => {
       if (result.actions.length >= MAX_ACTIONS) throw new Error(`Only ${MAX_ACTIONS} actions can be proposed at once`);
-      const action = proposeAction(domain.id, approvalTools.get(name)!, input, result.traceRefs);
+      const action = proposeAction(domain.id, approvalTools.get(name)!, input, result.traceRefs, user.id);
       result.actions.push(action);
       emit({ type: "action", action });
       return action;
@@ -190,6 +229,8 @@ export function createAgent(domain: Domain): Ask {
       emit({ type: "step", step: result.iterations });
 
       // Stream the reply, gathering text and tool calls as they arrive.
+      const stepStarted = Date.now();
+      const stepUsage = { promptTokens: 0, completionTokens: 0, costUsd: null as number | null };
       let content = "";
       const pending: { id: string; name: string; args: string }[] = [];
       try {
@@ -213,6 +254,9 @@ export function createAgent(domain: Domain): Ask {
             result.usage.promptTokens += usage.prompt_tokens ?? 0;
             result.usage.completionTokens += usage.completion_tokens ?? 0;
             if (typeof usage.cost === "number") result.usage.costUsd = (result.usage.costUsd ?? 0) + usage.cost;
+            stepUsage.promptTokens += usage.prompt_tokens ?? 0;
+            stepUsage.completionTokens += usage.completion_tokens ?? 0;
+            if (typeof usage.cost === "number") stepUsage.costUsd = (stepUsage.costUsd ?? 0) + usage.cost;
           }
           const delta = chunk.choices[0]?.delta;
           if (!delta) continue;
@@ -239,6 +283,12 @@ export function createAgent(domain: Domain): Ask {
       }
 
       const calls = pending.filter(Boolean).map((c, i) => ({ ...c, id: c.id || `call_${result.iterations}_${i}` }));
+      result.steps.push({
+        step: result.iterations,
+        ms: Date.now() - stepStarted,
+        ...stepUsage,
+        tools: calls.map((c) => c.name),
+      });
       messages.push({
         role: "assistant",
         content: content || null,
@@ -304,7 +354,14 @@ export function createAgent(domain: Domain): Ask {
           ms: Date.now() - toolStarted,
           ...(error ? { error } : {}),
         });
-        result.toolCalls.push({ name: call.name, args, ...(error ? { error } : {}) });
+        result.toolCalls.push({
+          name: call.name,
+          args,
+          ...(error ? { error } : {}),
+          step: result.iterations,
+          ms: Date.now() - toolStarted,
+          output: preview(output),
+        });
         messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(output) });
       }
     }
@@ -332,15 +389,18 @@ export function createAgent(domain: Domain): Ask {
     return result;
   }
 
-  return tracer.trace(ask, {
+  const traced = tracer.trace(ask, {
     name: `ask_${domain.id}`,
     kind: "chain",
     metadata: { domain: domain.id },
-    // Record the question and model, not the callback and abort signal.
+    // Record the question, model and user, not the callback and abort signal.
     inputs: (question, options) => ({
       question,
       model: options?.model ?? config.model(),
+      user: currentUser().id,
       ...(options?.history?.length && { history: options.history }),
     }),
   });
+  // Everything for the question, tools included, runs as the user.
+  return (question, options = {}) => runAs(options.user ?? demoUser(domain.demoUser), () => traced(question, options));
 }

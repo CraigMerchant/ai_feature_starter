@@ -16,8 +16,9 @@ DOMAIN=helpdesk npm run server
 - **Personal data for the signed-in user only.** `get_my_leave` and `get_my_tickets` take no name or id from the
   model: they always look up the signed-in employee, through `currentEmployee()` in `data.ts`. So the model can't
   be talked into showing someone else's records, because no tool can reach them. The data includes another
-  employee's ticket to prove it never appears. In this example the signed-in employee is a fixed demo user. In a
-  real app, take the id from the user's sign-in.
+  employee's ticket to prove it never appears. In the demo, the signed-in employee is the fixed demo user
+  (`demoUser`, Alex Morgan). With sign-in on (`AUTH=jwt`), `currentEmployee()` matches the token's user to an
+  employee by id or email, and someone with no record gets an error, never another employee's data.
 - **An action that needs approval.** `submit_it_ticket` has an `approval`, so when the model calls it, nothing is
   sent: the web app shows the ticket as a card, and it's only submitted when the employee clicks **Approve**. The
   decision is written to the audit log. See "Actions that need approval" in the main README. The ticket system is a

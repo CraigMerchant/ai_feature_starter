@@ -55,6 +55,7 @@ Our cheapest tent is the **Ridgeline 1 Tent** at **£129**: a 1.2 kg one-person 
 - [Deploying](#deploying)
 - [Conversations](#conversations)
 - [Guardrails](#guardrails)
+- [Signing in](#signing-in)
 - [Actions that need approval](#actions-that-need-approval)
 - [Tasks](#tasks)
 - [Handing over to a person](#handing-over-to-a-person)
@@ -126,6 +127,12 @@ One question goes like this:
    answers or a limit is reached.
 4. Every step is streamed to the web app and recorded in one LangSmith trace.
 
+Under each answer, the web app's **How it worked** panel shows the same steps for people who'll never open a
+tracing tool: the topic check, each model call with its time, tokens and cost, each tool call with its arguments
+and result, the documents found, and any action waiting for approval. Answers carry the details in `steps` and
+`toolCalls` (with `step`, `ms` and the start of each tool's result). `STEP_DETAILS=off` leaves the tools' results
+out, for data you'd rather not send to the browser.
+
 ## Domains
 
 A domain is everything that changes from one use case to the next:
@@ -191,6 +198,7 @@ So a domain keeps its database URL and keys next to its code, and the main `.env
 | `LANGSMITH_API_KEY`        | none                                                                                            | Needed for tracing and evals                                                                                                      |
 | `LANGSMITH_PROJECT`        | `default`                                                                                       | The LangSmith project traces go to                                                                                                |
 | `PORT`                     | `4100`                                                                                          | API port                                                                                                                          |
+| `STEP_DETAILS`             | `on`                                                                                            | Include each tool's result in answers, for the web app's **How it worked** panel. `off` leaves them out.                          |
 | `CORS_ORIGINS`             | `http://localhost:5175`                                                                         | Origins allowed to call the API, comma-separated                                                                                  |
 | `ASK_RATE_LIMIT`           | `20`                                                                                            | Questions per IP per 15 minutes                                                                                                   |
 | `TRUST_PROXY`              | off                                                                                             | How many proxies are in front of the server, so the rate limit sees visitors' real IPs. Set `1` on most platforms.                |
@@ -201,6 +209,7 @@ So a domain keeps its database URL and keys next to its code, and the main `.env
 | `HISTORY_MAX_TURNS`        | `6`                                                                                             | Earlier turns of a conversation sent with a follow-up                                                                             |
 | `HISTORY_MAX_CHARS`        | `12000`                                                                                         | Characters of earlier turns sent with a follow-up                                                                                 |
 | `CONVERSATION_SECRET`      | random at start-up                                                                              | Signs answers so earlier turns can't be forged. Set it when running more than one instance.                                       |
+| `AUTH`                     | `none`                                                                                          | `jwt` makes every API request need a token from your identity provider. See [Signing in](#signing-in).                            |
 | `AUDIT_LOG`                | none                                                                                            | A file to append every approved or cancelled action to, as JSON Lines. See [Actions](#actions-that-need-approval).                |
 | `ACTION_EXPIRY_MINUTES`    | `15`                                                                                            | How long a proposed action can wait for approval                                                                                  |
 | `FEEDBACK_LOG`             | none                                                                                            | A file to append user feedback to, as JSON Lines. See [User feedback](#user-feedback).                                            |
@@ -211,8 +220,10 @@ So a domain keeps its database URL and keys next to its code, and the main `.env
 The model defaults live in `MODEL_DEFAULTS` in `server/src/core/config.ts`, and only apply while `PROVIDER` is
 OpenRouter. With any other provider, set `MODEL`; the judge, guard and eval list default to it, so nothing is
 sent to OpenRouter unless you ask for it. Model slugs come from
-[openrouter.ai/models](https://openrouter.ai/models); filter for tool calling. The client reads `VITE_API_URL`
-(default `http://localhost:4100`) from `client/.env`.
+[openrouter.ai/models](https://openrouter.ai/models); filter for tool calling. In development, the web app
+calls `/api` on its own address and Vite passes it on to the API (`API_PROXY_TARGET`, default
+`http://localhost:4100`), so there's no cross-origin request. Set `VITE_API_URL` in `client/.env` only when the API
+is somewhere else.
 
 **Limits** for one question are in `limits` in the same file: 8 model steps, 60 seconds overall, 30 seconds for
 one model call, and 1,500 output tokens per call.
@@ -335,8 +346,12 @@ DOMAINS=shop,funds,helpdesk,salesinsights,claims,scheduling,gym,themeparkatlas n
   the first in the list.
 - **Linking to an example:** the web app passes on the `?domain=` in its own address, so
   `https://your-demo/?domain=funds` opens the funds example.
-- **Switching:** when the server hosts more than one domain, the app shows an **Example** switcher, and
-  `GET /api/domains` lists them.
+- **A tour of the examples:** when the server hosts more than one domain, the web app opens on a tour: a card per
+  example with its `ui.pattern` (one line on what it shows) and a couple of things to try. A "Try" link opens the
+  example and asks the question (`?domain=shop&ask=…`); a task opens its tab (`?view=triage_email`). Set
+  `VITE_DEMO_TITLE` and `VITE_REPO_URL` in `client/.env` for the tour's title and a link to the code.
+- **Switching:** inside an example, an **Example** switcher and **All examples** link move between them.
+  `GET /api/domains` lists the domains.
 - **One process:** every domain shares the same models, limits and rate limit.
 - **Unchanged:** with only `DOMAIN` set, nothing changes. The CLI, evals and `rag:index` always work on `DOMAIN`, so
   build each domain's index with `DOMAIN=<id> npm run rag:index` before starting the demo.
@@ -418,6 +433,47 @@ Several layers keep a domain on topic and safe. They're listed weakest first.
 
 The `guard_correct` evaluator tests the guard in both directions. Blocking a real question is the costlier
 mistake, so it's reported as a false positive.
+
+## Signing in
+
+Nearly every real feature acts for a particular person: their leave, their bookings, their tickets. So the core
+knows who's asking, and tools look the user up from there, never from anything the model says.
+
+- **The demo (`AUTH=none`, the default):** nobody signs in, and every request acts as the domain's fixed
+  **demo user**, e.g. `demoUser: { id: "E1042", name: "Alex Morgan" }` in helpdesk. The web app shows who that is.
+  A domain with no `demoUser` gets a generic one.
+- **Real sign-in (`AUTH=jwt`):** every API request needs `Authorization: Bearer <token>` from your identity
+  provider: Microsoft Entra ID, Auth0, Okta, Keycloak, Cognito or anything else that issues JWTs. The server checks
+  the signature against the provider's published keys (RS256 or ES256), or a shared secret (HS256), plus the expiry,
+  issuer and audience. It needs no extra packages. Without a valid token, the answer is `401`.
+
+```bash
+AUTH=jwt
+AUTH_ISSUER=https://login.microsoftonline.com/<tenant id>/v2.0   # its signing keys are found from here
+AUTH_AUDIENCE=api://ai-feature-starter                         # the API's id in the provider
+# AUTH_JWKS_URL=…            the keys' address, if the issuer doesn't publish an OpenID configuration
+# AUTH_JWT_SECRET=…          or a shared secret, for HS256 tokens from your own backend
+# AUTH_USER_CLAIM=sub        which claim holds the user's id (default sub), name (name) and roles (roles);
+# AUTH_NAME_CLAIM=name       a dotted path works, e.g. AUTH_ROLES_CLAIM=realm_access.roles for Keycloak
+# AUTH_ROLES_CLAIM=roles
+```
+
+In the web app, pass your sign-in library's token to the API client with `setAccessToken(() => token)` from
+`client/src/api.ts`; every request then sends it.
+
+What the core does with the user:
+
+- **Tools see who's asking** with `currentUser()` from `core/auth.ts` (and in `context.user`). The helpdesk and
+  gym domains look the employee or member up from it: by id, or by email from the token. Someone with no record
+  gets "no employee record", not someone else's.
+- **Tools can need a role.** `roles: ["office"]` on a tool means only users with that role are offered it, or can
+  call it. In `scheduling`, anyone can check the forecast, but only the office can move a job. Demo users can be
+  given roles too.
+- **Only the right person can approve an action.** A proposal is signed for the user it was made for, so nobody
+  else can approve it, even with the card's details.
+- **Limits are per person.** With sign-in, the rate limit counts per user rather than per IP address.
+- **Everything records who.** The audit log records the user for every decision, and traces record the user's id
+  (masked, if it's an email address).
 
 ## Actions that need approval
 
@@ -681,8 +737,24 @@ so only compare experiments that came from the same sync.
 | `fields_correct`      | Tasks: the share of expected fields the result got right                                                                   |
 | `valid_output`        | Tasks: the result passed the output schema                                                                                 |
 
-To compare models, open **Datasets & Experiments** in LangSmith, open the domain's dataset, select the
-experiments and choose **Compare**.
+### Comparing models
+
+```bash
+npm run eval                 # every model in EVAL_MODELS; each run is saved to server/eval-results/
+npm run eval:report          # writes server/eval-results/report.html and report.md
+```
+
+The report takes the latest run of each model on each dataset and shows, per dataset:
+
+- every score as a percentage, the cost per question, the median and slowest (95th percentile) time, and how
+  many cases failed
+- a chart of score against cost, and the **best value**: the cheapest model within 5 points of the most accurate
+- each case, model by model, with the reason any one failed
+
+With more than one dataset, it also averages each model across all of them. It's one HTML file with no
+dependencies, so it can be attached to a proposal or shared as it is. It reads the saved results, not LangSmith,
+so it works offline; for the full traces, open **Datasets & Experiments** in LangSmith, open the dataset, select
+the experiments and choose **Compare**.
 
 ## Tests and CI
 
@@ -712,16 +784,17 @@ A new domain should add a test for its own key promise to `test/domains.test.ts`
 
 **CI** (`.github/workflows/ci.yml`) runs three jobs:
 
-| Job                       | When                          | What                                                                                                                                                                                                                   |
-| ------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Typecheck, test and build | Every push and pull request   | Prettier formatting check, server typecheck and tests, and the web app build                                                                                                                                           |
-| Docker image builds       | Every push and pull request   | Builds the image, without pushing it                                                                                                                                                                                   |
-| Evals                     | Pull requests, or run by hand | Indexes, syncs and evaluates `shop`, `funds`, `helpdesk`, `salesinsights`, `claims`, `scheduling`, `gym` and `themeparkatlas` with one model, and fails if correctness or the guard's accuracy drops below the minimum |
+| Job                       | When                          | What                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Typecheck, test and build | Every push and pull request   | Prettier formatting check, server typecheck and tests, and the web app build                                                                                                                                                                                                                                                                            |
+| Docker image builds       | Every push and pull request   | Builds the image, without pushing it                                                                                                                                                                                                                                                                                                                    |
+| Evals                     | Pull requests, or run by hand | Indexes, syncs and evaluates `shop`, `funds`, `helpdesk`, `salesinsights`, `claims`, `scheduling`, `gym` and `themeparkatlas` with one model, and fails if correctness or the guard's accuracy drops below the minimum. Each domain's results go in the job summary, and a last job combines them into one model comparison report, saved with the run. |
 
 The evals job needs the repository secrets `OPENROUTER_API_KEY` and `LANGSMITH_API_KEY`, and skips itself with a
 notice without them, as on pull requests from forks. It costs about a cent per domain. Repository variables can
 change the defaults: `CI_EVAL_MODEL`, `EVAL_MIN_CORRECTNESS` (default `0.8`), `EVAL_MIN_GUARD` (default `1`) and
 `EVAL_MIN_FIELDS` (default `0.8`).
+To compare several models in CI, set `CI_EVAL_MODEL` to a comma-separated list; each costs about a cent per domain.
 Locally, the same minimums make `npm run eval` exit with an error: `EVAL_MIN_CORRECTNESS`, `EVAL_MIN_GUARD`,
 `EVAL_MIN_TOOLS`, `EVAL_MIN_RETRIEVAL` and `EVAL_MIN_FIELDS` (for tasks), each between 0 and 1.
 
@@ -736,17 +809,17 @@ For AI coding assistants, `CLAUDE.md` gives the repo's conventions, including ru
 
 ## API
 
-| Method | Path              | Body                                                        | Returns                                                                                                          |
-| ------ | ----------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `GET`  | `/health`         |                                                             | `{ status, domains, uptime }`                                                                                    |
-| `GET`  | `/api/domains`    |                                                             | `{ default, domains: [{ id, name, title }] }`: the domains this server hosts                                     |
-| `GET`  | `/api/config`     |                                                             | The domain's `title`, `subtitle`, `placeholder` and `examples`, plus `defaultModel` and `models`                 |
-| `GET`  | `/api/models`     |                                                             | `{ default, models }`                                                                                            |
-| `POST` | `/api/ask`        | `{ question, model?, history? }`                            | `{ answer, model, toolCalls, iterations, stopReason, usage, guard, retrieved, signature, feedback?, latencyMs }` |
-| `POST` | `/api/feedback`   | `{ question, answer, model, refs, token, score, comment? }` | `{ ok }`. `refs` and `token` come from the answer's `feedback`, and `score` is 1 or 0.                           |
-| `POST` | `/api/ask/stream` | `{ question, model?, history? }`                            | Server-sent events as the agent works, then `done` with the same result as `/api/ask`                            |
-| `POST` | `/api/actions`    | `{ action, approve, turn? }`                                | Approves or cancels a proposed action. `{ status: "done", message, result, turn? }` or `{ status: "cancelled" }` |
-| `POST` | `/api/tasks/:id`  | `{ input, model? }`                                         | `{ output, model, stopReason, issues, toolCalls, iterations, usage, latencyMs }`                                 |
+| Method | Path              | Body                                                        | Returns                                                                                                              |
+| ------ | ----------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/health`         |                                                             | `{ status, domains, uptime }`                                                                                        |
+| `GET`  | `/api/domains`    |                                                             | `{ default, domains: [{ id, name, title, pattern, examples, tasks }] }`: the domains this server hosts, for the tour |
+| `GET`  | `/api/config`     |                                                             | The domain's `title`, `subtitle`, `placeholder` and `examples`, plus `defaultModel` and `models`                     |
+| `GET`  | `/api/models`     |                                                             | `{ default, models }`                                                                                                |
+| `POST` | `/api/ask`        | `{ question, model?, history? }`                            | `{ answer, model, toolCalls, iterations, stopReason, usage, guard, retrieved, signature, feedback?, latencyMs }`     |
+| `POST` | `/api/feedback`   | `{ question, answer, model, refs, token, score, comment? }` | `{ ok }`. `refs` and `token` come from the answer's `feedback`, and `score` is 1 or 0.                               |
+| `POST` | `/api/ask/stream` | `{ question, model?, history? }`                            | Server-sent events as the agent works, then `done` with the same result as `/api/ask`                                |
+| `POST` | `/api/actions`    | `{ action, approve, turn? }`                                | Approves or cancels a proposed action. `{ status: "done", message, result, turn? }` or `{ status: "cancelled" }`     |
+| `POST` | `/api/tasks/:id`  | `{ input, model? }`                                         | `{ output, model, stopReason, issues, toolCalls, iterations, usage, latencyMs }`                                     |
 
 **Stream events**, in order:
 
@@ -773,8 +846,9 @@ the agent, so an abandoned question stops costing money.
 - Questions are rate limited per IP.
 - `stopReason` is `answered`, `off_topic`, `token_limit`, `max_iterations`, `timeout` or `cancelled`.
 - Errors are `{ error, code }`, with codes `invalid_request`, `model_not_allowed`, `rate_limited`, `busy`,
-  `daily_budget_reached`, `daily_limit_reached`, `invalid_feedback`, `feedback_off`, `unknown_task`, and for
-  actions `invalid` (not one this server proposed), `expired` and `already_decided`,
+  `daily_budget_reached`, `daily_limit_reached`, `invalid_feedback`, `feedback_off`, `unknown_task`,
+  `unauthorized` (with `AUTH=jwt`, a missing or invalid token), and for actions `invalid` (not one this server
+  proposed), `not_yours` (proposed for someone else), `expired` and `already_decided`,
   `upstream_error` (the model provider failed) and `internal_error`.
 
 ## Commands
@@ -792,6 +866,7 @@ Run from the project root.
 | `npm test`                                         | Runs the tests (no network or keys needed)                                            |
 | `npm run format`                                   | Formats every file with Prettier. `npm run format:check` only reports.                |
 | `npm run eval:sync`                                | Builds the domain's eval dataset in LangSmith                                         |
+| `npm run eval:report`                              | Builds the model comparison report from the saved eval results                        |
 | `npm run eval [-- <model> …]`                      | Runs the evals                                                                        |
 | `npm run build`                                    | Builds the web app for production                                                     |
 | `docker compose -f deploy/compose.yaml up --build` | Runs the deployable image locally                                                     |
@@ -813,6 +888,7 @@ server/
       toolset.ts           a domain's tools plus the ones the core adds (document search, handover)
       http.ts              fetchJson() for outside APIs: timeouts, retries, caching
       redact.ts            masking personal details in traces and logs
+      auth.ts              signing in: checking tokens, the demo user, roles, currentUser()
       domain.ts            the Domain contract
       tool.ts              defineTool()
       providers.ts         model providers and "provider:model" references
@@ -823,7 +899,7 @@ server/
       dates.ts             date helpers
       rag/                 RAG: chunking, embeddings, index store, hybrid search, the search tool
       api/                 Express app and routes
-      evals/               dataset sync, experiment runner, graders, shared types
+      evals/               dataset sync, experiment runner, graders, saved results, the model comparison report
     domains/
       index.ts             registry; loads the chosen domain and its .env
       gym/                 class bookings on SQLite: read-only queries, approved writes in a transaction
@@ -846,6 +922,8 @@ Dockerfile                 one image: the API serving the built web app
 client/
   src/
     App.tsx                question box, model picker, live tool steps, streamed answers, action cards
+    Workings.tsx           "How it worked": each answer's steps, tool calls and results, tokens and cost
+    Tour.tsx               the demo's start page: a card per example, with things to try
     Task.tsx               a task: input box, run, the typed result
     api.ts                 API client, including the event-stream reader
 ```

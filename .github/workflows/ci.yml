@@ -105,3 +105,59 @@ jobs:
           npm run rag:index
           npm run eval:sync
           npm run eval
+      - name: Model comparison for this domain
+        if: always() && steps.keys.outputs.skip != 'true'
+        working-directory: server
+        run: |
+          if ls eval-results/*.json >/dev/null 2>&1; then
+            npm run eval:report
+            cat eval-results/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.keys.outputs.skip != 'true'
+        with:
+          name: eval-results-${{ matrix.domain }}
+          path: server/eval-results/*.json
+          if-no-files-found: ignore
+
+  # One report for every domain, from the results the eval jobs saved.
+  eval-report:
+    name: Model comparison report
+    needs: evals
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: eval-results-*
+          path: eval-results
+      - name: Check for results
+        id: results
+        run: |
+          if [ -z "$(find eval-results -name '*.json' 2>/dev/null)" ]; then
+            echo "::notice::No eval results to report on."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.results.outputs.skip != 'true'
+        with:
+          path: repo
+      - uses: actions/setup-node@v4
+        if: steps.results.outputs.skip != 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: repo/server/package-lock.json
+      - name: Build the report
+        if: steps.results.outputs.skip != 'true'
+        run: |
+          npm --prefix repo/server ci
+          npm --prefix repo/server run eval:report -- "$PWD/eval-results"
+          cat eval-results/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: steps.results.outputs.skip != 'true'
+        with:
+          name: model-comparison-report
+          path: |
+            eval-results/report.html
+            eval-results/report.md

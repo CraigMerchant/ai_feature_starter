@@ -35,6 +35,7 @@ const fakeAsk =
       retrieved: [],
       traceRefs: { langsmith: { runId: `run-${question}` } },
       actions: [],
+      steps: [],
     };
   };
 const hosted = [];
@@ -53,6 +54,8 @@ describe("API", () => {
       list.domains.map((d: { id: string }) => d.id),
       ["shop", "salesinsights"],
     );
+    assert.ok(list.domains[0].pattern, "each domain says what it shows, for the tour");
+    assert.equal(list.domains[0].examples.length, 2);
     const cfg = await (await fetch(`${base}/api/config?domain=salesinsights`)).json();
     assert.equal(cfg.domain, "salesinsights");
     assert.ok(cfg.examples.length > 0);
@@ -155,6 +158,7 @@ describe("API", () => {
         input: {},
         expiresAt: Date.now() + 60_000,
         refs: {},
+        userId: "demo",
         token: "forged",
       },
       approve: true,

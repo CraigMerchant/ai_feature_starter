@@ -2,7 +2,8 @@ import cors from "cors";
 import express, { type ErrorRequestHandler } from "express";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { rateLimit } from "express-rate-limit";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
+import { AuthError, authenticate, type User } from "../auth.js";
 import { config } from "../config.js";
 import { createRoutes, type HostedDomain } from "./routes.js";
 
@@ -26,12 +27,31 @@ export function createApp(hosted: HostedDomain[]) {
     res.json({ status: "ok", domains: hosted.map((h) => h.domain.id), uptime: process.uptime() });
   });
 
+  // Sign-in (AUTH=jwt): every API request needs a valid token. With AUTH=none,
+  // nobody signs in, and requests act as the domain's demo user.
+  app.use("/api", async (req, res, next) => {
+    try {
+      const user = await authenticate(req.headers.authorization);
+      if (user) (req as typeof req & { user?: User }).user = user;
+      next();
+    } catch (err) {
+      if (!(err instanceof AuthError)) return next(err);
+      res.status(401).set("WWW-Authenticate", "Bearer").json({ error: err.message, code: "unauthorized" });
+    }
+  });
+  // Limits are per signed-in user, or per IP address when nobody signs in.
+  const keyGenerator = (req: express.Request) => {
+    const user = (req as express.Request & { user?: User }).user;
+    return user ? `user:${user.id}` : ipKeyGenerator(req.ip ?? "");
+  };
+
   // One limit for everything that calls a model: questions and tasks share it.
   app.use(
     ["/api/ask", "/api/tasks"],
     rateLimit({
       windowMs: 15 * 60 * 1000,
       limit: config.rateLimit,
+      keyGenerator,
       standardHeaders: "draft-8",
       legacyHeaders: false,
       message: { error: "Too many requests. Try again in a few minutes.", code: "rate_limited" },
@@ -43,6 +63,7 @@ export function createApp(hosted: HostedDomain[]) {
     rateLimit({
       windowMs: 15 * 60 * 1000,
       limit: config.rateLimit * 3,
+      keyGenerator,
       standardHeaders: "draft-8",
       legacyHeaders: false,
       message: { error: "Too much feedback. Try again in a few minutes.", code: "rate_limited" },
@@ -53,6 +74,7 @@ export function createApp(hosted: HostedDomain[]) {
     rateLimit({
       windowMs: 15 * 60 * 1000,
       limit: config.rateLimit,
+      keyGenerator,
       standardHeaders: "draft-8",
       legacyHeaders: false,
       message: { error: "Too many requests. Try again in a few minutes.", code: "rate_limited" },

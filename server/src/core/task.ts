@@ -6,6 +6,7 @@ import type { Domain } from "./domain.js";
 import type { TaskEvalExample } from "./evals/types.js";
 import { resolveModel, setAppName } from "./llm.js";
 import { addRedactionPatterns } from "./redact.js";
+import { currentUser, demoUser, hasRole, runAs, type User } from "./auth.js";
 import { toFunctionTool, type Tool } from "./tool.js";
 import { tracer, type TraceRefs } from "./tracing.js";
 
@@ -62,13 +63,16 @@ export interface TaskResult {
   stopReason: "done" | "invalid_output" | "max_iterations" | "timeout" | "cancelled" | "token_limit";
   /** What was wrong with the last result that failed the schema, if any. */
   issues: string[];
-  toolCalls: { name: string; args: unknown; error?: string }[];
+  toolCalls: { name: string; args: unknown; error?: string; step?: number; ms?: number; output?: string }[];
   iterations: number;
   usage: { promptTokens: number; completionTokens: number; costUsd: number | null };
   traceRefs: TraceRefs;
 }
 
-export type RunTask = (input: string, options?: { model?: string; signal?: AbortSignal }) => Promise<TaskResult>;
+export type RunTask = (
+  input: string,
+  options?: { model?: string; signal?: AbortSignal; user?: User },
+) => Promise<TaskResult>;
 
 const SUBMIT = "submit_result";
 
@@ -100,7 +104,10 @@ export function createTaskRunner(domain: Domain, task: TaskSpec): RunTask {
   const runners = new Map(
     tools.map((t) => [
       t.name,
-      tracer.trace(async (args: unknown) => t.run(t.schema.parse(args)), { name: t.name, kind: "tool" }),
+      tracer.trace(async (args: unknown) => t.run(t.schema.parse(args), { user: currentUser() }), {
+        name: t.name,
+        kind: "tool",
+      }),
     ]),
   );
   if (tools.some((t) => t.approval)) throw new Error(`Task ${task.id}: tasks can't use tools that need approval`);
@@ -181,6 +188,7 @@ export function createTaskRunner(domain: Domain, task: TaskSpec): RunTask {
         let args: unknown = {};
         let output: unknown;
         let error: string | undefined;
+        const started = Date.now();
         try {
           args = JSON.parse(call.function.arguments || "{}");
           if (call.function.name === SUBMIT) {
@@ -203,13 +211,23 @@ export function createTaskRunner(domain: Domain, task: TaskSpec): RunTask {
           } else {
             const runner = runners.get(call.function.name);
             if (!runner) throw new Error(`Unknown tool: ${call.function.name}`);
+            const tool = tools.find((t) => t.name === call.function.name)!;
+            if (!hasRole(currentUser(), tool.roles)) throw new Error(`You don't have permission to use ${tool.name}.`);
             output = await runner(args);
           }
         } catch (err) {
           error = err instanceof Error ? err.message : String(err);
           output = { error };
         }
-        result.toolCalls.push({ name: call.function.name, args, ...(error ? { error } : {}) });
+        const shown = JSON.stringify(output) ?? "";
+        result.toolCalls.push({
+          name: call.function.name,
+          args,
+          ...(error ? { error } : {}),
+          step: result.iterations,
+          ms: Date.now() - started,
+          output: shown.length > 1_500 ? `${shown.slice(0, 1_500)}…` : shown,
+        });
         messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(output) });
         if (finished) break;
       }
@@ -221,10 +239,11 @@ export function createTaskRunner(domain: Domain, task: TaskSpec): RunTask {
     return result;
   }
 
-  return tracer.trace(run, {
+  const traced = tracer.trace(run, {
     name: `task_${domain.id}_${task.id}`,
     kind: "chain",
     metadata: { domain: domain.id, task: task.id },
-    inputs: (input, options) => ({ input, model: options?.model ?? config.model() }),
+    inputs: (input, options) => ({ input, model: options?.model ?? config.model(), user: currentUser().id }),
   });
+  return (input, options = {}) => runAs(options.user ?? demoUser(domain.demoUser), () => traced(input, options));
 }

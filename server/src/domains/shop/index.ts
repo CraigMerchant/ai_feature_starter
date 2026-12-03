@@ -92,6 +92,7 @@ Rules:
   },
   ui: {
     title: "🏕️ Trailhead Outfitters",
+    pattern: "The basics: product tools and policy documents in one answer, and a handover to a person.",
     subtitle: "An example domain: product questions answered from a small made-up catalogue and the shop's policies.",
     placeholder: "e.g. What's your lightest two-person tent?",
     examples: [

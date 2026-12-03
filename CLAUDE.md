@@ -21,7 +21,7 @@ In Claude Code, a hook (`.claude/settings.json`) also formats each file as it's 
   domain. Anything specific to one use case goes in its domain folder. A domain's settings go in its own
   `config.ts` and `.env.example`.
 - **Tools never take SQL, URLs or other people's ids from the model.** Build queries with parameters, links from
-  the data, and look up the signed-in user's records through code.
+  the data, and look up the signed-in user's records through `currentUser()` (`core/auth.ts`).
 - **Tools that change something need approval.** Give them an `approval` (see `core/actions.ts`), so the model
   only proposes the action and the person approves it.
 - **Outside APIs go through `fetchJson()`** (`core/http.ts`), for timeouts, retries and caching. Credit the source

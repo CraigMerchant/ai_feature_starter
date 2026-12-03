@@ -48,8 +48,8 @@ read-only role, and write in transactions.
 ## A shared demo
 
 Every visitor to a public demo is the same demo member, so they share bookings. That's fine here, because a
-booking holds nothing personal, and the database resets on restart. In a real app, the member id comes from the
-sign-in.
+booking holds nothing personal, and the database resets on restart. With sign-in on (`AUTH=jwt`), the member id comes
+from the token instead (see "Signing in" in the main README).
 
 ## Evals (`gym-evals`)
 

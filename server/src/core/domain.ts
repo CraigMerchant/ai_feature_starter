@@ -1,4 +1,5 @@
 import type { EvalExample } from "./evals/types.js";
+import type { DemoUser } from "./auth.js";
 import type { GuardScope } from "./guard.js";
 import type { HandoverConfig } from "./handover.js";
 import type { RagConfig } from "./rag/types.js";
@@ -41,10 +42,18 @@ export interface Domain {
    * data in traces".
    */
   redact?: RedactionPattern[];
+  /**
+   * Who every request acts as when nobody signs in (AUTH=none, the demo), e.g.
+   * a made-up employee. Tools read the user with currentUser(). See README:
+   * "Signing in".
+   */
+  demoUser?: DemoUser;
   /** Words for the web app. */
   ui: {
     title: string;
     subtitle: string;
+    /** One line on the pattern this domain shows, for the demo's tour of the examples. */
+    pattern?: string;
     placeholder: string;
     examples: string[];
   };

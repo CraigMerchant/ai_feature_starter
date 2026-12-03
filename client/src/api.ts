@@ -1,5 +1,7 @@
-// Where the API is. Empty means the same origin, as when the API serves this app (the Docker image).
-const API_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:4100").replace(/\/$/, "");
+// Where the API is. Empty (the default) means this app's own address: in development, Vite passes /api on to
+// the API (vite.config.ts), and in the Docker image, the API serves this app. Set VITE_API_URL when the API is
+// somewhere else, e.g. the web app on Netlify and the API on another host.
+const API_URL = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
 
 /**
  * The domain in the page's own URL (?domain=funds), if any. It's sent with
@@ -7,13 +9,49 @@ const API_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:4100").replac
  */
 export const pageDomain = new URLSearchParams(window.location.search).get("domain") ?? undefined;
 
+/**
+ * Where the API's access token comes from, when the server runs with sign-in
+ * (AUTH=jwt). Call setAccessToken from your sign-in code (MSAL, Auth0, Okta…)
+ * with a function that returns a current token. With no sign-in, leave it.
+ */
+let getAccessToken: () => string | null | Promise<string | null> = () => null;
+export const setAccessToken = (fn: typeof getAccessToken) => {
+  getAccessToken = fn;
+};
+const authHeaders = async (): Promise<Record<string, string>> => {
+  const token = await getAccessToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
 const withDomain = (path: string) =>
   pageDomain ? `${path}${path.includes("?") ? "&" : "?"}domain=${encodeURIComponent(pageDomain)}` : path;
+
+/** One tool call, as the "How it worked" panel shows it. */
+export interface ToolCallDetail {
+  name: string;
+  args: unknown;
+  error?: string;
+  step?: number;
+  ms?: number;
+  /** The start of what the tool returned, as JSON. Left out when the server runs with STEP_DETAILS=off. */
+  output?: string;
+}
+
+export interface StepDetail {
+  step: number;
+  ms: number;
+  promptTokens: number;
+  completionTokens: number;
+  costUsd: number | null;
+  tools: string[];
+}
 
 export interface AskResponse {
   answer: string;
   model: string;
-  toolCalls: { name: string; args: unknown; error?: string }[];
+  toolCalls: ToolCallDetail[];
+  steps: StepDetail[];
+  retrieved: string[];
   iterations: number;
   stopReason: "answered" | "max_iterations" | "timeout" | "cancelled" | "off_topic" | "token_limit";
   usage: { promptTokens: number; completionTokens: number; costUsd: number | null };
@@ -38,6 +76,7 @@ export interface ProposedAction {
   input: unknown;
   expiresAt: number;
   refs: Record<string, Record<string, string>>;
+  userId: string;
   token: string;
 }
 
@@ -60,6 +99,7 @@ export const decideAction = (action: ProposedAction, approve: boolean, turn: His
         input: action.input,
         expiresAt: action.expiresAt,
         refs: action.refs,
+        userId: action.userId,
         token: action.token,
       },
       approve,
@@ -78,6 +118,8 @@ export interface AppConfig {
   notice: string | null;
   /** Whether answers can be rated. */
   feedback: boolean;
+  /** Who the server is answering as: the signed-in user, or the domain's demo user. */
+  user: { id: string; name: string; demo: boolean } | null;
   /** Tasks this domain offers next to the chat: one input in, a typed result out. */
   tasks: TaskInfo[];
   defaultModel: string;
@@ -101,7 +143,7 @@ export interface TaskResponse {
   model: string;
   stopReason: "done" | "invalid_output" | "max_iterations" | "timeout" | "cancelled" | "token_limit";
   issues: string[];
-  toolCalls: { name: string; args: unknown; error?: string }[];
+  toolCalls: ToolCallDetail[];
   iterations: number;
   usage: { promptTokens: number; completionTokens: number; costUsd: number | null };
   latencyMs: number;
@@ -131,11 +173,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(`${API_URL}${withDomain(path)}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...init?.headers },
+      headers: { "Content-Type": "application/json", ...(await authHeaders()), ...init?.headers },
     });
   } catch (err) {
     if (init?.signal?.aborted) throw err;
-    throw new ApiError(`Can't reach the API at ${API_URL}. Is the server running?`, "network_error");
+    throw new ApiError(
+      `Can't reach the API${API_URL ? ` at ${API_URL}` : ""}. Is the server running?`,
+      "network_error",
+    );
   }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(body.error ?? `Request failed (${res.status})`, body.code ?? "http_error");
@@ -162,7 +207,16 @@ export const sendFeedback = (question: string, result: AskResponse, score: 0 | 1
 /** The domains the server hosts. More than one only when it runs with DOMAINS (a demo). */
 export interface DomainList {
   default: string;
-  domains: { id: string; name: string; title: string }[];
+  domains: {
+    id: string;
+    name: string;
+    title: string;
+    /** One line on the pattern it shows. */
+    pattern: string | null;
+    /** Example questions to try. */
+    examples: string[];
+    tasks: { id: string; name: string }[];
+  }[];
 }
 export const getDomains = () => request<DomainList>("/api/domains");
 
@@ -220,14 +274,17 @@ export async function askStream(
   try {
     res = await fetch(`${API_URL}${withDomain("/api/ask/stream")}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(await authHeaders()) },
       body: JSON.stringify({ question, model: options.model, history: options.history ?? [] }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
   } catch (err) {
     if (signal?.aborted) throw err;
     if (timeout.aborted) throw new ApiError("The server didn't reply in time.", "timeout");
-    throw new ApiError(`Can't reach the API at ${API_URL}. Is the server running?`, "network_error");
+    throw new ApiError(
+      `Can't reach the API${API_URL ? ` at ${API_URL}` : ""}. Is the server running?`,
+      "network_error",
+    );
   }
   // Errors before the stream starts (bad input, rate limit) come back as JSON.
   if (!res.ok || !res.body) {

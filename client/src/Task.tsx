@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, runTask, type TaskInfo, type TaskResponse } from "./api";
+import { TaskWorkings } from "./Workings";
 
 // A task: one input in, a typed result out (see the server's core/task.ts).
 // No conversation: paste something, run it, check the fields.
@@ -157,6 +158,7 @@ export default function TaskView({ task, model }: { task: TaskInfo; model?: stri
               <> · {[...new Set(result.toolCalls.map((t) => t.name))].join(", ")}</>
             )} · {result.usage.promptTokens + result.usage.completionTokens} tokens{cost && <> · {cost}</>}
           </p>
+          <TaskWorkings calls={result.toolCalls} />
           {result.output && (
             <details>
               <summary>JSON</summary>

@@ -15,7 +15,8 @@
     "ask": "npm --prefix server run ask --",
     "rag:index": "npm --prefix server run rag:index",
     "eval:sync": "npm --prefix server run eval:sync",
-    "eval": "npm --prefix server run eval --"
+    "eval": "npm --prefix server run eval --",
+    "eval:report": "npm --prefix server run eval:report --"
   },
   "devDependencies": {
     "prettier": "^3.10.1"

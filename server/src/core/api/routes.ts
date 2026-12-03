@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { decideAction } from "../actions.js";
+import { demoUser, type User } from "../auth.js";
 import type { Ask } from "../agent.js";
 import { config } from "../config.js";
 import { acceptHistory, signTurn } from "../conversation.js";
@@ -40,6 +41,7 @@ const ActionBody = z.object({
     input: z.unknown(),
     expiresAt: z.number(),
     refs: z.record(z.string(), z.record(z.string(), z.string())),
+    userId: z.string().max(200),
     token: z.string().max(100),
   }),
   approve: z.boolean(),
@@ -101,6 +103,14 @@ export function createRoutes(hosted: HostedDomain[]): Router {
     return true;
   }
 
+  /** A result as the API sends it: without tools' results when STEP_DETAILS=off. */
+  const shown = <T extends { toolCalls: { output?: string }[] }>(result: T): T =>
+    config.stepDetails() ? result : { ...result, toolCalls: result.toolCalls.map(({ output: _o, ...c }) => c) };
+
+  /** Who the request is for: the signed-in user (AUTH=jwt), or the domain's demo user. */
+  const userFor = (h: HostedDomain, req: Request): User =>
+    (req as Request & { user?: User }).user ?? demoUser(h.domain.demoUser);
+
   /** The domain a request is for, or null after sending a 404. */
   function pick(req: Request, res: Response): HostedDomain | null {
     const id = typeof req.query.domain === "string" ? req.query.domain : undefined;
@@ -160,7 +170,15 @@ export function createRoutes(hosted: HostedDomain[]): Router {
   router.get("/domains", (_req, res) => {
     res.json({
       default: hosted[0].domain.id,
-      domains: hosted.map(({ domain }) => ({ id: domain.id, name: domain.name, title: domain.ui.title })),
+      domains: hosted.map(({ domain }) => ({
+        id: domain.id,
+        name: domain.name,
+        title: domain.ui.title,
+        pattern: domain.ui.pattern ?? null,
+        // Things to try, for the tour.
+        examples: domain.ui.examples.slice(0, 2),
+        tasks: (domain.tasks ?? []).map((t) => ({ id: t.id, name: t.name })),
+      })),
     });
   });
 
@@ -174,6 +192,8 @@ export function createRoutes(hosted: HostedDomain[]): Router {
       ...h.domain.ui,
       notice: config.notice(),
       feedback: feedbackEnabled(),
+      // Who it's answering as. Left out for a domain with no particular demo user, where it means nothing.
+      user: (({ id, name, demo }) => (!demo || h.domain.demoUser ? { id, name, demo } : null))(userFor(h, req)),
       tasks: (h.domain.tasks ?? []).map((t) => ({
         id: t.id,
         name: t.name,
@@ -198,10 +218,14 @@ export function createRoutes(hosted: HostedDomain[]): Router {
     active++;
     try {
       const started = Date.now();
-      const result = await h.ask(body.question, { model: body.model, history: body.history });
+      const result = await h.ask(body.question, {
+        model: body.model,
+        history: body.history,
+        user: userFor(h, req),
+      });
       budget.record(result.usage.costUsd);
       res.json({
-        ...result,
+        ...shown(result),
         signature: signatureFor(h.domain.id, body.question, result.answer),
         ...feedbackFor(h.domain.id, body.question, result),
         latencyMs: Date.now() - started,
@@ -241,6 +265,7 @@ export function createRoutes(hosted: HostedDomain[]): Router {
     try {
       const started = Date.now();
       const result = await h.ask(body.question, {
+        user: userFor(h, req),
         model: body.model,
         history: body.history,
         signal: disconnected.signal,
@@ -248,7 +273,7 @@ export function createRoutes(hosted: HostedDomain[]): Router {
       });
       budget.record(result.usage.costUsd);
       send("done", {
-        ...result,
+        ...shown(result),
         signature: signatureFor(h.domain.id, body.question, result.answer),
         ...feedbackFor(h.domain.id, body.question, result),
         latencyMs: Date.now() - started,
@@ -299,9 +324,13 @@ export function createRoutes(hosted: HostedDomain[]): Router {
     res.on("close", () => !res.writableEnded && disconnected.abort());
     try {
       const started = Date.now();
-      const result = await task.run(parsed.data.input, { model: parsed.data.model, signal: disconnected.signal });
+      const result = await task.run(parsed.data.input, {
+        model: parsed.data.model,
+        signal: disconnected.signal,
+        user: userFor(h, req),
+      });
       budget.record(result.usage.costUsd);
-      res.json({ ...result, latencyMs: Date.now() - started });
+      res.json({ ...shown(result), latencyMs: Date.now() - started });
     } catch (err) {
       next(err);
     } finally {
@@ -320,11 +349,12 @@ export function createRoutes(hosted: HostedDomain[]): Router {
       return;
     }
     try {
-      const outcome = await decideAction(h.domain.id, toolsetFor(h.domain).tools, parsed.data);
+      const outcome = await decideAction(h.domain.id, toolsetFor(h.domain).tools, parsed.data, userFor(h, req));
       const refused = {
         invalid: [400, "That action can't be approved here."],
         expired: [410, "That proposal has expired. Ask again to get a new one."],
         already_decided: [409, "That action has already been approved or cancelled."],
+        not_yours: [403, "Only the person it was prepared for can approve that."],
       } as const;
       if (outcome.status in refused) {
         const [status, error] = refused[outcome.status as keyof typeof refused];

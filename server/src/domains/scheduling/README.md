@@ -23,6 +23,8 @@ DOMAIN=scheduling npm run server
 - **Freshness and credit.** Each result says when the forecast was fetched, the prompt says forecasts beyond 3 days
   are a guide only, and answers end with the credit Open-Meteo's CC BY 4.0 licence asks for. The web app's
   subtitle credits it too.
+- **A tool that needs a role.** `reschedule_job` has `roles: ["office"]`. With sign-in on, a crew member can check
+  the forecast but is never offered the tool; the demo user is in the office, so the demo can move jobs.
 - **An action that needs approval.** `reschedule_job` moves a job and tells the customer and crew, once the person
   approves it on the card. The scheduling system is a stand-in that keeps nothing.
 

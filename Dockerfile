@@ -12,6 +12,10 @@ RUN npm ci
 COPY client/ ./
 # Empty: the app calls the API on its own origin.
 ENV VITE_API_URL=""
+# The demo's public address, for link previews, e.g. --build-arg VITE_SITE_URL=https://demo.example.com.
+# Railway passes a service variable of the same name to the build.
+ARG VITE_SITE_URL=""
+ENV VITE_SITE_URL=$VITE_SITE_URL
 RUN npm run build
 
 # --- The server, serving the API and the app ---

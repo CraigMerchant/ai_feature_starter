@@ -60,6 +60,9 @@ const checkWorkDays = defineTool({
 // that keeps nothing, because a public demo's visitors share the same jobs.
 const rescheduleJob = defineTool({
   name: "reschedule_job",
+  // Only the office can move jobs. Anyone signed in without the role (a crew
+  // member, say) can check the forecast, but never sees this tool.
+  roles: ["office"],
   label: "Preparing the change",
   description:
     "Moves a job to a new start date and tells the customer and crew. Nothing changes until the person approves it " +
@@ -111,6 +114,8 @@ Rules:
 - Only help with Northgate Roofing's jobs and scheduling. Politely decline anything else, including general weather
   questions for places that aren't jobs.`,
   tools: [listJobs, checkWorkDays, rescheduleJob] as unknown as Tool[],
+  // Who every request acts as when nobody signs in: someone in the office, who may move jobs.
+  demoUser: { id: "office-demo", name: "Sam from the office", roles: ["office"] },
   guard: {
     scope:
       "Northgate Roofing's jobs and scheduling: which days crews can work given the weather forecast at each job, " +
@@ -139,6 +144,7 @@ Rules:
   },
   ui: {
     title: "🏠 Northgate Roofing",
+    pattern: "A live outside API: the weather forecast checked against safe working limits, in code.",
     subtitle:
       "An example scheduling assistant for a made-up roofing firm. It checks the live forecast at each job against " +
       "the firm's safe working limits. Weather data by [Open-Meteo.com](https://open-meteo.com/).",

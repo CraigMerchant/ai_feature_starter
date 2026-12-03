@@ -1,4 +1,5 @@
-import { addDays, DEMO_MEMBER_ID, nowLocal, read } from "./db.js";
+import { currentUser } from "../../core/auth.js";
+import { addDays, nowLocal, read } from "./db.js";
 import { membershipAllows, RULES } from "./rules.js";
 
 // Every query the tools run. Fixed SQL with ? parameters: the model chooses
@@ -36,13 +37,18 @@ export interface Member {
   homeClub: string;
 }
 
-/** The signed-in member. Every personal query uses this id, never one from the model. */
+/**
+ * The signed-in member, from currentUser(): the demo member when nobody signs
+ * in. Every personal query uses this id, never one from the model.
+ */
 export function currentMember(): Member {
-  return read()
+  const member = read()
     .prepare(
       `SELECT m.id, m.name, m.membership, c.name AS homeClub FROM members m JOIN clubs c ON c.id = m.home_club_id WHERE m.id = ?`,
     )
-    .get(DEMO_MEMBER_ID) as unknown as Member;
+    .get(currentUser().id) as unknown as Member | undefined;
+  if (!member) throw new Error("The signed-in user isn't a Pulse member.");
+  return member;
 }
 
 export function findClasses(o: {
@@ -108,7 +114,7 @@ export function myBookings(): MyBooking[] {
         WHERE b.member_id = ? AND b.status = 'Booked' AND s.starts_at > ?
         ORDER BY s.starts_at`,
     )
-    .all(DEMO_MEMBER_ID, nowLocal()) as unknown as MyBooking[];
+    .all(currentMember().id, nowLocal()) as unknown as MyBooking[];
 }
 
 /** Why the signed-in member can't book this class, or null if they can. */

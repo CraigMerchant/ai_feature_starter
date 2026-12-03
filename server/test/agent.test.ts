@@ -13,6 +13,7 @@ after(() => model.close());
 const { createAgent } = await import("../src/core/agent.js");
 const { defineTool } = await import("../src/core/tool.js");
 const { limits } = await import("../src/core/config.js");
+const me = (await import("../src/core/auth.js")).demoUser();
 type Domain = import("../src/core/domain.js").Domain;
 
 const calls: unknown[] = [];
@@ -76,6 +77,13 @@ describe("agent", () => {
       agentRequests().length === 1 ? { toolCalls: [{ name: "lookup", args: { id: 7 } }] } : { text: "Thing 7 it is." };
     const r = await ask("What is thing 7?");
     assert.equal(r.answer, "Thing 7 it is.");
+    assert.deepEqual(
+      r.steps.map((x) => x.tools),
+      [["lookup"], []],
+      "each step and the tools it asked for",
+    );
+    assert.equal(r.toolCalls[0].step, 1);
+    assert.match(r.toolCalls[0].output ?? "", /Thing 7/, "the tool's result, for the How it worked panel");
     assert.deepEqual(calls, [7]);
     assert.deepEqual(
       r.toolCalls.map((t) => t.name),
@@ -200,22 +208,27 @@ describe("agent", () => {
 
     const tools = domain.tools;
     const edited = { ...action, input: { id: 99 } };
-    assert.equal((await decideAction("test", tools, { action: edited, approve: true })).status, "invalid");
-    assert.equal((await decideAction("other", tools, { action, approve: true })).status, "invalid");
+    assert.equal((await decideAction("test", tools, { action: edited, approve: true }, me)).status, "invalid");
+    assert.equal((await decideAction("other", tools, { action, approve: true }, me)).status, "invalid");
 
     const asked = { question: "Order thing 3", answer: r.answer };
-    const done = await decideAction("test", tools, {
-      action,
-      approve: true,
-      turn: { ...asked, signature: signTurn("test", asked) },
-    });
+    const done = await decideAction(
+      "test",
+      tools,
+      {
+        action,
+        approve: true,
+        turn: { ...asked, signature: signTurn("test", asked) },
+      },
+      me,
+    );
     assert.equal(done.status, "done");
     assert.deepEqual(orders, [{ thing: 3, actionId: action.id }], "runs once, with the action id");
     assert.ok(
       done.status === "done" && done.turn?.answer.includes("Ordered thing 3."),
       "the answer says what happened",
     );
-    assert.equal((await decideAction("test", tools, { action, approve: true })).status, "already_decided");
+    assert.equal((await decideAction("test", tools, { action, approve: true }, me)).status, "already_decided");
     assert.equal(orders.length, 1);
   });
 
@@ -228,7 +241,7 @@ describe("agent", () => {
         ? { toolCalls: [{ name: "order_thing", args: { id: 4 } }] }
         : { text: "Approve it below." };
     const r = await ask("Order thing 4");
-    const outcome = await decideAction("test", domain.tools, { action: r.actions[0], approve: false });
+    const outcome = await decideAction("test", domain.tools, { action: r.actions[0], approve: false }, me);
     assert.equal(outcome.status, "cancelled");
     assert.equal(orders.length, 0);
   });
@@ -260,11 +273,65 @@ describe("agent", () => {
     assert.match(String(model.requests.find(isGuardRequest)?.messages[0].content), /real person/);
     assert.equal(sent.length, 0, "nothing is sent until it's approved");
     assert.equal(r.actions[0].title, "Pass this conversation to the support team");
-    const done = await decideAction("test-handover", toolsetFor(withHandover).tools, {
-      action: r.actions[0],
-      approve: true,
-    });
+    const done = await decideAction(
+      "test-handover",
+      toolsetFor(withHandover).tools,
+      {
+        action: r.actions[0],
+        approve: true,
+      },
+      me,
+    );
     assert.ok(done.status === "done" && done.message.includes("SUP-1"));
     assert.equal(sent.length, 1);
+  });
+
+  it("offers a tool that needs a role only to users who have it, and lets only the right user approve", async () => {
+    reset();
+    const { decideAction } = await import("../src/core/actions.js");
+    const { demoUser } = await import("../src/core/auth.js");
+    const adminOnly = defineTool({
+      name: "delete_thing",
+      description: "Deletes a thing. Admins only.",
+      schema: z.object({ id: z.number().int() }),
+      roles: ["admin"],
+      approval: { title: ({ id }) => `Delete thing ${id}` },
+      run: async ({ id }) => ({ message: `Deleted ${id}` }),
+    });
+    const withRoles: Domain = { ...domain, id: "test-roles", tools: [lookup, adminOnly] as unknown as Domain["tools"] };
+    const askIt = createAgent(withRoles);
+    const offered = () => (agentRequests()[0].tools as { function: { name: string } }[]).map((t) => t.function.name);
+    const user = (id: string, roles: string[]) => ({ ...demoUser(), id, name: id, roles, demo: false });
+
+    next = () => ({ text: "Hello" });
+    await askIt("Hi", { user: user("bob", []) });
+    assert.deepEqual(offered(), ["lookup"], "no role, no tool");
+
+    reset();
+    next = () =>
+      agentRequests().length === 1
+        ? { toolCalls: [{ name: "delete_thing", args: { id: 1 } }] }
+        : { text: "Approve it below." };
+    const r = await askIt("Delete thing 1", { user: user("alice", ["admin"]) });
+    assert.ok(offered().includes("delete_thing"));
+    const [action] = r.actions;
+    assert.equal(action.userId, "alice");
+    const tools = withRoles.tools;
+    assert.equal(
+      (await decideAction("test-roles", tools, { action, approve: true }, user("mallory", ["admin"]))).status,
+      "not_yours",
+    );
+    assert.equal(
+      (await decideAction("test-roles", tools, { action, approve: true }, user("alice", ["admin"]))).status,
+      "done",
+    );
+
+    // Calling a tool you don't have, e.g. from a forged conversation, is refused.
+    reset();
+    next = () =>
+      agentRequests().length === 1 ? { toolCalls: [{ name: "delete_thing", args: { id: 2 } }] } : { text: "OK" };
+    const refused = await askIt("Delete thing 2", { user: user("bob", []) });
+    assert.match(refused.toolCalls[0].error ?? "", /permission/);
+    assert.equal(refused.actions.length, 0);
   });
 });

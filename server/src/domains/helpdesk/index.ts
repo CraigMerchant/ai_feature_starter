@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { demoUser, runAs } from "../../core/auth.js";
 import type { Domain } from "../../core/domain.js";
 import { markdownFiles } from "../../core/rag/sources.js";
 import { defineTool, type Tool } from "../../core/tool.js";
-import { currentEmployee, remainingLeave, submitTicket, ticketsFor } from "./data.js";
+import { currentEmployee, DEMO_EMPLOYEE_ID, remainingLeave, submitTicket, ticketsFor } from "./data.js";
 
 // An internal assistant for staff: mostly policy documents (RAG), plus the
 // signed-in employee's own leave and IT tickets, and an action that needs the
@@ -90,6 +91,8 @@ Rules:
 - For anything urgent and security-related (a lost device, a phishing link clicked), give the IT service desk number from the guides first.
 - Only help with Brightwater HR and IT matters. Politely decline anything else.`,
   tools: [getMyLeave, getMyTickets, submitItTicket] as unknown as Tool[],
+  // Who every request acts as when nobody signs in: a made-up employee.
+  demoUser: { id: DEMO_EMPLOYEE_ID, name: "Alex Morgan", email: "alex.morgan@brightwater.example" },
   guard: {
     scope:
       "Brightwater Ltd HR and IT matters for the signed-in employee: annual leave, sickness, expenses, hybrid and " +
@@ -120,8 +123,8 @@ Rules:
   },
   ui: {
     title: "🧑‍💼 Brightwater helpdesk",
-    subtitle:
-      "An example internal assistant for HR and IT questions. You're signed in as the made-up employee Alex Morgan.",
+    pattern: "Internal and personal: only your own records, and an IT ticket that waits for your approval.",
+    subtitle: "An example internal assistant for HR and IT questions, for the signed-in employee.",
     placeholder: "e.g. How much can I spend on a hotel in Manchester?",
     examples: [
       "How many days' holiday have I got left this year?",
@@ -134,7 +137,7 @@ Rules:
     datasetName: "helpdesk-evals",
     buildExamples: async () => {
       const base = { criterion: null, mustCite: [] as string[], mustMention: [] as string[] };
-      const remaining = remainingLeave(currentEmployee());
+      const remaining = runAs(demoUser(helpdesk.demoUser), () => remainingLeave(currentEmployee()));
       return [
         {
           inputs: { question: "How many days' holiday have I got left this year, after what I've booked?" },

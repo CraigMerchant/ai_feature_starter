@@ -128,6 +128,8 @@ export const config = {
    * A line the web app shows under the question box. Defaults to a privacy note
    * when tracing is on, since traces hold what people type. NOTICE= (empty) hides it.
    */
+  /** Whether answers include each tool's result, for the web app's "How it worked" panel. STEP_DETAILS=off leaves them out. */
+  stepDetails: () => (process.env.STEP_DETAILS ?? "on").trim().toLowerCase() !== "off",
   notice: (): string | null => {
     if (process.env.NOTICE !== undefined) return process.env.NOTICE.trim() || null;
     return process.env.LANGSMITH_TRACING === "true"

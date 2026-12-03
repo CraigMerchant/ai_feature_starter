@@ -3,9 +3,32 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- A demo: keep it out of search results (also robots.txt and _headers in public/). -->
+    <!-- A demo: keep it out of search results (also robots.txt and _headers in public/). Link previews still work. -->
     <meta name="robots" content="noindex, nofollow" />
-    <title>AI assistant</title>
+    <title>AI Feature Starter</title>
+    <meta
+      name="description"
+      content="Worked examples of AI features in real apps: tools, documents, approvals, evals and guardrails, on open-source models with LangSmith tracing."
+    />
+
+    <!-- Link previews (Open Graph, used by Slack, Teams, LinkedIn and others). %SITE_URL% is VITE_SITE_URL,
+         filled in at build time (vite.config.ts), because previews need the image's full address. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AI Feature Starter" />
+    <meta property="og:title" content="AI Feature Starter" />
+    <meta
+      property="og:description"
+      content="Worked examples of AI features in real apps: tools, documents, approvals, evals and guardrails, on open-source models with LangSmith tracing."
+    />
+    <meta property="og:url" content="%SITE_URL%/" />
+    <meta property="og:image" content="%SITE_URL%/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="AI Feature Starter: a shop assistant answering product questions, next to the eight example use cases"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
     <div id="root"></div>

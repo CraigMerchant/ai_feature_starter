@@ -148,6 +148,7 @@ Rules:
   },
   ui: {
     title: "📈 Larkspur Funds",
+    pattern: "Regulated: no personal advice, required risk warnings, and calculators so the model never does sums.",
     subtitle:
       "An example regulated domain: facts about four made-up funds, with no personal advice. " +
       "**Capital at risk.** Past performance is not a reliable indicator of future results.",

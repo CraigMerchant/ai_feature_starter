@@ -404,3 +404,145 @@ button.tab.active {
   overflow-x: auto;
   font-size: 0.85rem;
 }
+
+.signed-in {
+  margin: -0.25rem 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* "How it worked" */
+.workings {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+}
+.workings > summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.workings > summary:hover {
+  color: var(--text);
+}
+.w-steps,
+.w-tools {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+.w-steps > li {
+  border-left: 2px solid var(--border);
+  padding: 0.25rem 0 0.5rem 0.75rem;
+}
+.w-tools {
+  margin: 0.25rem 0 0 0.25rem;
+}
+.w-tools > li {
+  padding: 0.2rem 0;
+}
+.w-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+.w-icon {
+  width: 1rem;
+  color: var(--muted);
+}
+.w-meta,
+.w-note {
+  color: var(--muted);
+}
+.w-note {
+  margin: 0.25rem 0 0;
+}
+.w-tool.error .w-icon,
+.w-error {
+  color: var(--error);
+}
+.w-error {
+  margin: 0.15rem 0 0 1.4rem;
+}
+.workings pre {
+  margin: 0.25rem 0 0 1.4rem;
+  padding: 0.5rem 0.6rem;
+  max-height: 16rem;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.workings details {
+  margin-left: 1.4rem;
+}
+.workings details summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.workings details pre {
+  margin-left: 0;
+}
+
+/* The tour of the examples */
+.tour-grid {
+  list-style: none;
+  padding: 0;
+  margin: 1.5rem 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  gap: 1rem;
+}
+.tour-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.tour-title {
+  font-weight: 600;
+  font-size: 1.05rem;
+  color: var(--text);
+  text-decoration: none;
+}
+.tour-title:hover {
+  color: var(--accent);
+}
+.tour-pattern {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.tour-try {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin-top: auto;
+  font-size: 0.85rem;
+}
+.tour-try > span {
+  color: var(--muted);
+}
+.tour-try .chip {
+  text-decoration: none;
+}
+a.back {
+  display: inline-block;
+  margin-bottom: 0.5rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+a.back:hover {
+  color: var(--accent);
+}
+.tour-try .chip {
+  padding: 4px 10px;
+  font-size: 0.8rem;
+}

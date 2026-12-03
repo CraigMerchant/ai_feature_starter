@@ -44,6 +44,7 @@ const themeparkatlas: Domain = {
   },
   ui: {
     title: "🎢 Ask ThemePark Atlas",
+    pattern: "On top of a company's own API: ten tools over a public API, with live queue times.",
     subtitle:
       "Questions about parks and roller coasters, answered from [ThemePark Atlas](https://themeparkatlas.app) data by open-source models.",
     placeholder: "e.g. What's the tallest wooden coaster in Europe?",

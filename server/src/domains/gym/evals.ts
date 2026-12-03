@@ -1,6 +1,9 @@
+import { demoUser, runAs } from "../../core/auth.js";
 import { todayIn, WEEKDAYS } from "../../core/dates.js";
 import type { EvalExample, Reference } from "../../core/evals/types.js";
-import { addDays, TIME_ZONE } from "./db.js";
+import { addDays, DEMO_MEMBER_ID, TIME_ZONE } from "./db.js";
+
+const DEMO = { id: DEMO_MEMBER_ID, name: "Jamie Reid" };
 import { findClasses, myBookings } from "./queries.js";
 import { RULES } from "./rules.js";
 
@@ -30,7 +33,7 @@ export async function buildExamples(): Promise<EvalExample[]> {
     withSpacesOnly: false,
     limit: 1,
   })[0];
-  const nextBooking = myBookings()[0];
+  const nextBooking = runAs(demoUser(DEMO), () => myBookings()[0]);
   // The next weekday, for a peak-time class an Off-peak member can't book.
   let weekday = addDays(today, 1);
   while ([0, 6].includes(new Date(`${weekday}T12:00:00Z`).getUTCDay())) weekday = addDays(weekday, 1);

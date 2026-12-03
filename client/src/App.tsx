@@ -8,6 +8,7 @@ import {
   getConfig,
   sendFeedback,
   getDomains,
+  pageDomain,
   type AppConfig,
   type AskResponse,
   type DomainList,
@@ -15,9 +16,13 @@ import {
   type StreamEvent,
 } from "./api";
 import TaskView from "./Task";
+import Tour from "./Tour";
+import { AnswerWorkings } from "./Workings";
 
 /** Which tab is open: "chat", or a task's id. In the address as ?view=, so a link can open a task. */
 const initialView = new URLSearchParams(window.location.search).get("view") ?? "chat";
+/** A question to ask straight away, from the tour's "Try" links (?ask=). Removed from the address once asked. */
+const initialAsk = new URLSearchParams(window.location.search).get("ask");
 
 interface Activity {
   id: string;
@@ -70,6 +75,8 @@ export default function App() {
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
   const [domainList, setDomainList] = useState<DomainList | null>(null);
+  const [domainsLoaded, setDomainsLoaded] = useState(false);
+  const askedRef = useRef(false);
   const [model, setModel] = useState("");
   const [entries, setEntries] = useState<Entry[]>([]);
   const [view, setView] = useState(initialView);
@@ -94,8 +101,20 @@ export default function App() {
     // A demo server hosts several domains; offer a switcher only then.
     getDomains()
       .then(setDomainList)
-      .catch(() => setDomainList(null));
+      .catch(() => setDomainList(null))
+      .finally(() => setDomainsLoaded(true));
   }, []);
+
+  // A "Try" link from the tour: ask its question once the domain has loaded.
+  useEffect(() => {
+    if (!appConfig || !initialAsk || askedRef.current) return;
+    askedRef.current = true;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("ask");
+    window.history.replaceState(null, "", url);
+    void submit(initialAsk);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appConfig]);
 
   useEffect(() => {
     if (!pending) return;
@@ -142,9 +161,19 @@ export default function App() {
     void submit(question);
   }
 
+  // A demo server with several examples starts on the tour, unless the address picks one.
+  const severalDomains = (domainList?.domains.length ?? 0) > 1;
+  if (!pageDomain && !domainsLoaded) return null;
+  if (!pageDomain && severalDomains && domainList) return <Tour list={domainList} />;
+
   return (
     <div className="page">
       <header>
+        {severalDomains && (
+          <a className="back" href={window.location.pathname}>
+            ← All examples
+          </a>
+        )}
         {domainList && domainList.domains.length > 1 && appConfig && (
           <label className="domain-switcher">
             Example
@@ -166,6 +195,12 @@ export default function App() {
           </label>
         )}
         <h1>{appConfig?.title ?? "\u00a0"}</h1>
+        {appConfig?.user && (
+          <p className="signed-in">
+            Signed in as <strong>{appConfig.user.name}</strong>
+            {appConfig.user.demo && " (a made-up demo user)"}
+          </p>
+        )}
         <div className="subtitle">
           {appConfig && (
             <Markdown components={{ a: (props) => <a {...props} target="_blank" rel="noreferrer" /> }}>
@@ -499,6 +534,7 @@ function Answer({
           result.stopReason !== "answered" && <span className="warn"> · stopped: {result.stopReason}</span>
         )}
       </p>
+      <AnswerWorkings result={result} />
       {canRate && result.feedback && result.stopReason !== "off_topic" && (
         <Rating question={question} result={result} />
       )}

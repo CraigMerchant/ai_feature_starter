@@ -16,6 +16,7 @@ a Compose file for running the image locally, and short notes for each platform.
 | `CONVERSATION_SECRET`                                         | A long random string, if you run more than one instance, so follow-ups work whichever instance answers. Store it as a secret.                                                                                                                                      |
 | `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | Optional, for traces in LangSmith. Or set `TRACING=otel` and the `OTEL_EXPORTER_OTLP_*` settings for any OpenTelemetry backend. Personal details are masked in traces by default (`TRACE_REDACT`); `TRACE_CONTENT=false` keeps visitors' questions out altogether. |
 | Port                                                          | `4100`. The image reads `PORT` if a platform sets its own.                                                                                                                                                                                                         |
+| `VITE_SITE_URL`                                               | The demo's public address, e.g. `https://demo.example.com`, used when the web app is built, so link previews in Slack, Teams or LinkedIn show its image.                                                                                                           |
 | Health check                                                  | `GET /health`                                                                                                                                                                                                                                                      |
 
 Other settings (models, guard, providers) are the same as in `server/.env.example`.
@@ -88,7 +89,7 @@ port to `4100`.
 To host the web app on a static host such as Netlify and the API elsewhere:
 
 - **Web app:** base directory `client`, build command `npm run build`, publish directory `client/dist`. Set
-  `VITE_API_URL` to the API's address when building. `client/public/_headers` keeps it out of search results on
+  `VITE_API_URL` to the API's address when building (without it, the app calls the API on its own address). `client/public/_headers` keeps it out of search results on
   Netlify.
 - **API:** the same image (it serves the API even if nobody uses its copy of the web app), or
   `npm run install:all && npm start`. Set `CORS_ORIGINS` to the web app's address.

@@ -100,7 +100,7 @@ const bookClass = defineTool({
       if (reason) throw new Error(reason);
       const { lastInsertRowid } = db
         .prepare("INSERT INTO bookings (session_id, member_id, status, booked_at) VALUES (?, ?, 'Booked', ?)")
-        .run(sessionId, DEMO_MEMBER_ID, nowLocal());
+        .run(sessionId, currentMember().id, nowLocal());
       return {
         bookingId: Number(lastInsertRowid),
         message: `You're booked on ${c!.className} at ${c!.club}, ${when(c!.startsAt)}. Booking ${lastInsertRowid}.`,
@@ -138,7 +138,7 @@ const cancelBooking = defineTool({
       if (!b) throw new Error("That isn't one of your upcoming bookings.");
       db.prepare("UPDATE bookings SET status = 'Cancelled' WHERE id = ? AND member_id = ?").run(
         bookingId,
-        DEMO_MEMBER_ID,
+        currentMember().id,
       );
       return { message: `Cancelled ${b.className} at ${b.club}, ${when(b.startsAt)}.` };
     }),
@@ -161,6 +161,8 @@ Rules:
 - Times are UK local time. Keep answers short.
 - Only help with Pulse Fitness classes and memberships. Politely decline anything else, including medical advice.`,
   tools: [findClassesTool, getMyBookings, bookClass, cancelBooking] as unknown as Tool[],
+  // Who every request acts as when nobody signs in: a made-up member.
+  demoUser: { id: DEMO_MEMBER_ID, name: "Jamie Reid" },
   guard: {
     scope:
       "Pulse Fitness classes and memberships for the signed-in member: the class timetable at the Leeds, York and " +
@@ -189,8 +191,9 @@ Rules:
   },
   ui: {
     title: "🏋️ Pulse Fitness",
+    pattern: "A database included: SQLite queries, and bookings written only once you approve them.",
     subtitle:
-      "An example class-booking assistant for a made-up gym chain, on a SQLite database that comes with it. You're signed in as the made-up member Jamie Reid, with an Off-peak membership.",
+      "An example class-booking assistant for a made-up gym chain, on a SQLite database that comes with it. The demo member has an Off-peak membership.",
     placeholder: "e.g. Any yoga classes with spaces this weekend?",
     examples: [
       "What classes have spaces in Leeds tomorrow morning?",

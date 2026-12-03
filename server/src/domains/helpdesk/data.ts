@@ -1,12 +1,16 @@
+import { currentUser } from "../../core/auth.js";
+
 // Made-up data for a made-up employer, Brightwater Ltd.
 //
-// The assistant acts for one signed-in employee. In this example that's a fixed
-// demo employee; in a real app, take the id from the user's sign-in and look
-// their records up with it, so a tool can only ever see that person's data.
+// The assistant acts for the signed-in employee, from currentUser(). In the demo
+// (AUTH=none), that's the fixed demo employee (demoUser in index.ts). With
+// sign-in (AUTH=jwt), the token's user is matched to an employee by id or email,
+// so a tool can only ever see that person's data.
 
 export interface Employee {
   id: string;
   name: string;
+  email: string;
   team: string;
   office: string;
   manager: string;
@@ -34,6 +38,7 @@ const employees: Employee[] = [
   {
     id: "E1042",
     name: "Alex Morgan",
+    email: "alex.morgan@brightwater.example",
     team: "Finance",
     office: "Leeds",
     manager: "Priya Shah",
@@ -79,7 +84,10 @@ const tickets: Ticket[] = [
 
 /** The signed-in employee. Every tool goes through this, never through a name or id the model supplies. */
 export function currentEmployee(): Employee {
-  return employees.find((e) => e.id === DEMO_EMPLOYEE_ID)!;
+  const user = currentUser();
+  const employee = employees.find((e) => e.id === user.id || (user.email && e.email === user.email.toLowerCase()));
+  if (!employee) throw new Error("There's no employee record for the signed-in user.");
+  return employee;
 }
 
 export function remainingLeave(e: Employee): number {

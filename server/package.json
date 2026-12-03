@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "eval:sync": "tsx --env-file=.env src/core/evals/sync.ts",
     "eval": "tsx --env-file=.env src/core/evals/run.ts",
+    "eval:report": "tsx src/core/evals/reportCli.ts",
     "rag:index": "tsx --env-file=.env src/core/rag/cli.ts",
     "test": "tsx --test test/*.test.ts"
   },

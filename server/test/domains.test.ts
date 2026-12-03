@@ -15,10 +15,13 @@ const { domainIds, loadDomain } = await import("../src/domains/index.js");
 const { toFunctionTool } = await import("../src/core/tool.js");
 type Domain = import("../src/core/domain.js").Domain;
 
+const { demoUser, runAs } = await import("../src/core/auth.js");
+/** Runs fn as the domain's demo user, as a question would. */
+const asDemo = <T>(d: Domain, fn: () => T): T => runAs(demoUser(d.demoUser), fn);
 const run = async (d: Domain, name: string, args: unknown) => {
   const tool = d.tools.find((t) => t.name === name);
   assert.ok(tool, `${d.id} has ${name}`);
-  return (await tool.run(tool.schema.parse(args))) as any;
+  return (await asDemo(d, () => tool.run(tool.schema.parse(args)))) as any;
 };
 // Domains that build their eval cases without network access; themeparkatlas needs its API.
 // scheduling calls the live Open-Meteo API, but building its cases doesn't.
@@ -241,7 +244,15 @@ describe("gym", async () => {
   const { read } = await import("../src/domains/gym/db.js");
   const { findClasses } = await import("../src/domains/gym/queries.js");
   const { membershipAllows, RULES } = await import("../src/domains/gym/rules.js");
-  const tool = (name: string) => d.tools.find((t) => t.name === name)!;
+  const found = (name: string) => d.tools.find((t) => t.name === name)!;
+  // The tools' parts, run as the demo member, as they are in a question.
+  const tool = (name: string) => {
+    const t = found(name);
+    return {
+      run: (input: any) => asDemo(d, () => t.run(input)),
+      approval: { check: (input: any) => asDemo(d, () => t.approval!.check!(input)) },
+    };
+  };
   const classes = async (args: Record<string, unknown>) => (await run(d, "find_classes", { days: 7, ...args })).classes;
 
   it("makes its database with a timetable and spaces", async () => {
@@ -268,13 +279,13 @@ describe("gym", async () => {
   it("only books after approval, in a transaction that checks again, and never twice", async () => {
     const free = (await classes({ withSpacesOnly: true })).find((c: { canBook: boolean }) => c.canBook);
     const book = tool("book_class");
-    assert.equal(await book.approval!.check!({ sessionId: free.sessionId }), null);
+    assert.equal(await book.approval.check({ sessionId: free.sessionId }), null);
     const before = free.spacesLeft;
     const r = (await book.run({ sessionId: free.sessionId })) as { message: string; bookingId: number };
     assert.match(r.message, /You're booked/);
     const after = (await classes({})).find((c: { sessionId: number }) => c.sessionId === free.sessionId);
     assert.equal(after.spacesLeft, before - 1);
-    assert.match(String(await book.approval!.check!({ sessionId: free.sessionId })), /already booked/);
+    assert.match(String(await book.approval.check({ sessionId: free.sessionId })), /already booked/);
     await assert.rejects(book.run({ sessionId: free.sessionId }), /already booked/);
     const mine = await run(d, "get_my_bookings", {});
     assert.ok(mine.bookings.some((b: { bookingId: number }) => b.bookingId === r.bookingId));
@@ -286,9 +297,9 @@ describe("gym", async () => {
     const all = await classes({});
     const peak = all.find((c: { whyNot?: string }) => c.whyNot?.includes("Off-peak"));
     assert.ok(peak, "the demo member meets the peak rule");
-    assert.match(String(await tool("book_class").approval!.check!({ sessionId: peak.sessionId })), /Off-peak/);
+    assert.match(String(await tool("book_class").approval.check({ sessionId: peak.sessionId })), /Off-peak/);
     const full = all.find((c: { spacesLeft: number }) => c.spacesLeft === 0);
-    if (full) assert.ok(await tool("book_class").approval!.check!({ sessionId: full.sessionId }));
+    if (full) assert.ok(await tool("book_class").approval.check({ sessionId: full.sessionId }));
   });
 
   it("reads through a read-only connection, with values only ever as values", () => {
@@ -424,8 +435,11 @@ describe("helpdesk", async () => {
     });
     assert.ok(tool.approval, "it needs approval");
     assert.match(tool.approval.title(input), /Flickering screen/);
-    assert.equal(tool.approval.details?.(input).Category, "Hardware");
-    const r = (await tool.run(input, { actionId: "test" })) as { message: string };
+    assert.equal(
+      asDemo(d, () => tool.approval!.details?.(input).Category),
+      "Hardware",
+    );
+    const r = (await asDemo(d, () => tool.run(input, { actionId: "test" }))) as { message: string };
     assert.match(r.message, /IT-\d+/);
   });
 });

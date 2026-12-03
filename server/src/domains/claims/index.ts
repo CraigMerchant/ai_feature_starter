@@ -277,6 +277,7 @@ Rules:
   },
   ui: {
     title: "📨 Harbourline claims",
+    pattern: "Not just a chat: turn a customer's email into checked, structured data for a case system.",
     subtitle:
       "An example assistant for a made-up insurer's claims team. Ask about the handbook, or use **Triage an email** " +
       "to turn a customer's email into a typed result for a case system.",
