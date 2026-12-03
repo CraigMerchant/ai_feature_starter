@@ -9,6 +9,7 @@ like the other example domains it runs with only an OpenRouter key. It covers:
 - opening days, hours, crowd predictions, events and weather, and the best days in a month
 - live and typical queue times
 - park guides (getting there, where to stay, visiting with young children), through RAG
+- **a trip planner**: say where you're starting, when, for how long and who's going, and get a day-by-day plan
 
 ```bash
 DOMAIN=themeparkatlas npm run rag:index   # once; fetches every park's guide from the API
@@ -32,6 +33,33 @@ only exposes public data, and it decides what's live and what's stale.
 - **Credit for other people's data.** The API returns the credit for its queue data (ThemeParks.wiki) and its
   calendar sources (Open-Meteo, OpenHolidays), and answers pass it on.
 
+## The trip planner (`plan_trip`)
+
+A task (see "Tasks" in the main README): a request in, a checked day-by-day plan out. It shows an AI feature that
+takes many steps and several outside services, with every fact in the plan coming from a tool.
+
+- **Where:** `find_place` turns "Amsterdam" into coordinates with Open-Meteo's free geocoding API, and
+  `parks_near` finds operating parks within a distance, worked out in code from the park list.
+- **When:** `get_park_calendar` checks each park on the exact dates; a day is only planned at a park that's open or
+  likely to be. `best_days` picks quiet days when the request only gives a month.
+- **Getting around:** `travel_times` gives driving times between the stops from an OSRM route planner. If it's
+  unavailable, the times are rough estimates from straight-line distance, and the plan has to say so.
+- **What to ride:** `search_rides`, including the rides a child is tall enough for.
+- **Code finishes the plan:** links to each park's page and the data credits are added by code (`finish`), never
+  written by the model.
+- **More room than a question:** up to 18 steps, 180 seconds and 250,000 tokens, with long output, for plans of up to 14 days, set in the
+  task's `limits`. The web app shows each look-up as it happens.
+- **Evals check it in code:** `themeparkatlas-trip-evals` has a coaster weekend from Amsterdam, a family trip from
+  London and a vague request. Besides the judge, `task_checks` confirms every planned day is an open day at its
+  park, with no two parks on one day and travel for every day after the first.
+
+A live run of the coaster weekend took about 25 seconds and 20 look-ups, for under half a cent.
+
+**The route planner:** the default is OSRM's public demo server, which is free but meant for light use, so it
+suits a demo. For a real project, run your own OSRM (it's open source, with OpenStreetMap data) or point
+`OSRM_URL` at a routing service with a compatible API. Driving times are credited to OSRM and OpenStreetMap, as
+its data licence asks.
+
 ## Tools
 
 | Tool                | Answers                                                                                      | API                                         |
@@ -53,10 +81,12 @@ Links to ThemePark Atlas pages are built from the API's slugs, never by the mode
 
 None are needed. To change them, copy `.env.example` to `.env` in this folder.
 
-| Setting                  | Default                          | What it does                 |
-| ------------------------ | -------------------------------- | ---------------------------- |
-| `THEMEPARKATLAS_API_URL` | `https://api.themeparkatlas.app` | The API                      |
-| `ATLAS_BASE_URL`         | `https://themeparkatlas.app`     | Where links in answers point |
+| Setting                  | Default                                | What it does                                       |
+| ------------------------ | -------------------------------------- | -------------------------------------------------- |
+| `THEMEPARKATLAS_API_URL` | `https://api.themeparkatlas.app`       | The API                                            |
+| `ATLAS_BASE_URL`         | `https://themeparkatlas.app`           | Where links in answers point                       |
+| `GEOCODING_URL`          | `https://geocoding-api.open-meteo.com` | Place search for the trip planner                  |
+| `OSRM_URL`               | `https://router.project-osrm.org`      | Driving times for the trip planner: an OSRM server |
 
 ## Documents (RAG)
 

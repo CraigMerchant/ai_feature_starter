@@ -346,6 +346,8 @@ button.secondary {
   border-bottom: 1px solid var(--border);
 }
 button.tab {
+  /* Not pushed to the right like the form's buttons: tabs sit together on the left. */
+  margin-left: 0;
   background: none;
   color: var(--muted);
   border-radius: 0;
@@ -545,4 +547,29 @@ a.back:hover {
 .tour-try .chip {
   padding: 4px 10px;
   font-size: 0.8rem;
+}
+
+/* Nested results, such as the days of a trip plan */
+.task-result ol.records {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+.task-result ol.records > li {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  background: var(--bg);
+}
+.task-result dl.record > div {
+  display: grid;
+  grid-template-columns: 7.5rem 1fr;
+  gap: 0.5rem;
+  padding: 0.15rem 0;
+  border: none;
+}
+.task-anchor {
+  scroll-margin-top: 1rem;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError, runTask, type TaskInfo, type TaskResponse } from "./api";
+import { ApiError, runTaskStream, type TaskEvent, type TaskInfo, type TaskResponse } from "./api";
 import { TaskWorkings } from "./Workings";
 
 // A task: one input in, a typed result out (see the server's core/task.ts).
@@ -11,12 +11,33 @@ const humanise = (key: string) =>
     .replace(/_/g, " ")
     .replace(/^./, (c) => c.toUpperCase());
 
-function Value({ value }: { value: unknown }) {
+const isLink = (v: unknown): v is string => typeof v === "string" && /^https?:\/\//.test(v);
+
+/** One value of a result: text, a yes or no, a list, or a nested record (such as one day of a plan). */
+function Value({ value, labels }: { value: unknown; labels?: Record<string, string> }) {
   if (value === null || value === undefined || (Array.isArray(value) && !value.length)) {
     return <span className="none">—</span>;
   }
   if (typeof value === "boolean") return <>{value ? "Yes" : "No"}</>;
+  if (isLink(value)) {
+    return (
+      <a href={value} target="_blank" rel="noreferrer">
+        {value.replace(/^https?:\/\//, "")}
+      </a>
+    );
+  }
   if (Array.isArray(value)) {
+    if (value.every((v) => v && typeof v === "object" && !Array.isArray(v))) {
+      return (
+        <ol className="records">
+          {value.map((v, i) => (
+            <li key={i}>
+              <Record record={v as Record<string, unknown>} labels={labels} />
+            </li>
+          ))}
+        </ol>
+      );
+    }
     return (
       <ul>
         {value.map((v, i) => (
@@ -25,8 +46,32 @@ function Value({ value }: { value: unknown }) {
       </ul>
     );
   }
-  if (typeof value === "object") return <code>{JSON.stringify(value)}</code>;
+  if (typeof value === "object") return <Record record={value as Record<string, unknown>} labels={labels} />;
   return <>{String(value)}</>;
+}
+
+/** A nested record's fields, leaving out ids meant for code (…Slug) and empty ones. */
+function Record({ record, labels }: { record: Record<string, unknown>; labels?: Record<string, string> }) {
+  const keys = Object.keys(record).filter((k) => !k.endsWith("Slug") && record[k] != null);
+  return (
+    <dl className="record">
+      {keys.map((k) => (
+        <div key={k}>
+          <dt>{labels?.[k] ?? humanise(k)}</dt>
+          <dd>
+            <Value value={record[k]} labels={labels} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+interface Step {
+  id: string;
+  label: string;
+  status: "running" | "done" | "error";
+  ms?: number;
 }
 
 export default function TaskView({ task, model }: { task: TaskInfo; model?: string }) {
@@ -34,8 +79,15 @@ export default function TaskView({ task, model }: { task: TaskInfo; model?: stri
   const [pending, setPending] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [result, setResult] = useState<TaskResponse | null>(null);
+  const [steps, setSteps] = useState<Step[]>([]);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const resultRef = useRef<HTMLDivElement | null>(null);
+
+  // When the result arrives, bring it into view: a long task's steps can push it off the screen.
+  useEffect(() => {
+    if (result || error) resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [result, error]);
 
   useEffect(() => {
     if (!pending) return;
@@ -50,9 +102,20 @@ export default function TaskView({ task, model }: { task: TaskInfo; model?: stri
     setElapsed(0);
     setResult(null);
     setError(null);
+    setSteps([]);
     abortRef.current = new AbortController();
+    // Each look-up as it happens, so a long task shows what it's doing.
+    const onEvent = (e: TaskEvent) => {
+      if (e.type === "tool_start") {
+        setSteps((prev) => [...prev, { id: e.id, label: e.label ?? humanise(e.name), status: "running" }]);
+      } else if (e.type === "tool_end") {
+        setSteps((prev) =>
+          prev.map((st) => (st.id === e.id ? { ...st, status: e.error ? "error" : "done", ms: e.ms } : st)),
+        );
+      }
+    };
     try {
-      setResult(await runTask(task.id, text, model, abortRef.current.signal));
+      setResult(await runTaskStream(task.id, text, model, onEvent, abortRef.current.signal));
     } catch (err) {
       setError(
         abortRef.current?.signal.aborted
@@ -132,6 +195,20 @@ export default function TaskView({ task, model }: { task: TaskInfo; model?: stri
         </div>
       )}
 
+      {steps.length > 0 && (
+        <ul className="activity">
+          {steps.map((st) => (
+            <li key={st.id} className={st.status}>
+              <span className="icon">{st.status === "running" ? "◌" : st.status === "done" ? "✓" : "✕"}</span>
+              {st.label}
+              {st.ms != null && (
+                <span className="ms"> · {st.ms < 1000 ? `${st.ms}ms` : `${(st.ms / 1000).toFixed(1)}s`}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div ref={resultRef} className="task-anchor" />
       {error && <p className="error">{error}</p>}
       {result && (
         <div className="task-result">
@@ -141,7 +218,7 @@ export default function TaskView({ task, model }: { task: TaskInfo; model?: stri
                 <div key={k}>
                   <dt>{task.fieldLabels?.[k] ?? humanise(k)}</dt>
                   <dd>
-                    <Value value={result.output![k]} />
+                    <Value value={result.output![k]} labels={task.fieldLabels} />
                   </dd>
                 </div>
               ))}

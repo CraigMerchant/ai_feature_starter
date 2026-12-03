@@ -94,4 +94,28 @@ describe("tasks", () => {
     assert.equal(r.output, null);
     assert.ok(r.issues.length > 0);
   });
+
+  it("uses a task's own limits, reports each step as it happens, and lets code finish the result", async () => {
+    reset();
+    const roomy = defineTask({
+      ...task,
+      id: "roomy",
+      limits: { maxIterations: 3 },
+      finish: (o) => ({ ...o, orderStatus: o.orderStatus ?? "checked by code" }),
+    });
+    const runRoomy = createTaskRunner(domain, roomy as never);
+    next = (_b, n) =>
+      n < 3
+        ? { toolCalls: [{ name: "find_order", args: { order: `A${n}` } }] }
+        : submit({ category: "Other", orderStatus: null });
+    const events: string[] = [];
+    const r = await runRoomy("Some email", {
+      onEvent: (e) => events.push(e.type === "step" ? `step ${e.step}` : `${e.type} ${e.name}`),
+    });
+    assert.equal(r.stopReason, "done");
+    assert.equal(r.iterations, 3, "the third step was the task's last, so it had to give the result");
+    assert.equal(r.output?.orderStatus, "checked by code");
+    assert.deepEqual(events.slice(0, 3), ["step 1", "tool_start find_order", "tool_end find_order"]);
+    assert.ok(events.includes("tool_start submit_result"));
+  });
 });

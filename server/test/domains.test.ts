@@ -125,6 +125,8 @@ describe("themeparkatlas", async () => {
       RollercoasterCount: 3,
       RideCount: 5,
       PopularityRank: 2,
+      Latitude: 48.0,
+      Longitude: 7.8,
     },
     {
       ID: 2,
@@ -135,6 +137,8 @@ describe("themeparkatlas", async () => {
       RollercoasterCount: 1,
       RideCount: 2,
       PopularityRank: 1,
+      Latitude: 49.0,
+      Longitude: 2.5,
     },
   ];
   const ride = (
@@ -166,12 +170,25 @@ describe("themeparkatlas", async () => {
   ];
   rides[2].OperatingStatus = "Removed";
   let detailCalls = 0;
+  let osrmDown = false;
   const fake = http.createServer((req, res) => {
     const json = (v: unknown) => (
       res.writeHead(200, { "content-type": "application/json" }),
       res.end(JSON.stringify(v))
     );
     if (req.url === "/parks") return json(parks);
+    // Calendars: Alpha is open, Beta closed.
+    const cal = req.url?.match(/^\/parks\/(alpha|beta)\/calendar/);
+    if (cal) return json({ Days: [{ Status: cal[1] === "alpha" ? "open" : "closed" }] });
+    // OSRM: an hour between any two points, 100 km. "down" makes it fail.
+    const route = req.url?.match(/^\/table\/v1\/driving\/([^?]+)/);
+    if (route) {
+      if (osrmDown) return res.writeHead(503).end();
+      const n = route[1].split(";").length;
+      const grid = (v: number) =>
+        Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 0 : v)));
+      return json({ code: "Ok", durations: grid(3600), distances: grid(100_000) });
+    }
     if (req.url === "/rides") return json(rides.map(({ speed: _s, ...r }) => r));
     if (req.url?.startsWith("/rides/big_one/queues/typical"))
       return json({
@@ -191,11 +208,13 @@ describe("themeparkatlas", async () => {
   });
   await new Promise<void>((done) => fake.listen(0, "127.0.0.1", done));
   process.env.THEMEPARKATLAS_API_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}`;
+  process.env.OSRM_URL = process.env.THEMEPARKATLAS_API_URL;
   clearHttpCache();
   const d = await loadDomain("themeparkatlas");
   after(() => {
     fake.close();
     delete process.env.THEMEPARKATLAS_API_URL;
+    delete process.env.OSRM_URL;
   });
 
   it("counts operating coasters per country in code", async () => {
@@ -231,6 +250,67 @@ describe("themeparkatlas", async () => {
       ["10:00", "11:00"],
     );
   });
+  it("plans trips: parks by distance, driving times, and an estimate marked as one when routing is down", async () => {
+    const [plan] = d.tasks!;
+    const tool = (name: string) => plan.tools!.find((t) => t.name === name)!;
+    const near = (await tool("parks_near").run(
+      tool("parks_near").schema.parse({ latitude: 48.1, longitude: 7.9, radiusKm: 100 }),
+    )) as any;
+    assert.deepEqual(
+      near.parks.map((p: { parkSlug: string }) => p.parkSlug),
+      ["alpha"],
+      "only parks inside the radius",
+    );
+    const travel = tool("travel_times");
+    const from = { name: "Freiburg", latitude: 47.99, longitude: 7.85 };
+    const routed = (await travel.run(travel.schema.parse({ from, parkSlugs: ["alpha", "beta"] }))) as any;
+    assert.deepEqual(
+      routed.legs.map((l: { minutes: number }) => l.minutes),
+      [60, 60],
+    );
+    assert.ok(!routed.estimated);
+    osrmDown = true;
+    clearHttpCache();
+    const guessed = (await travel.run(travel.schema.parse({ from, parkSlugs: ["alpha", "beta"] }))) as any;
+    assert.equal(guessed.estimated, true);
+    assert.match(guessed.note, /estimates/);
+    osrmDown = false;
+  });
+
+  it("checks a plan in code: every day at an open park, and links and credits added by code", async () => {
+    const [plan] = d.tasks!;
+    const { checkPlan } = await import("../src/domains/themeparkatlas/planner.js");
+    const day = (date: string, parkSlug: string, travel: string | null) => ({
+      date,
+      park: parkSlug,
+      parkSlug,
+      hours: null,
+      crowd: null,
+      weather: null,
+      travel,
+      highlights: [],
+      tip: null,
+    });
+    const good = { summary: "x", startingPoint: null, days: [day("2027-05-01", "alpha", null)], notes: [] };
+    assert.equal((await checkPlan(good)).score, 1);
+    const bad = { ...good, days: [day("2027-05-01", "alpha", null), day("2027-05-02", "beta", null)] };
+    const graded = await checkPlan(bad);
+    assert.ok(graded.score < 1);
+    assert.match(graded.comment, /beta: closed/);
+    const rest = { ...day("2027-05-02", "x", null), park: "Rest day", parkSlug: null };
+    const withRest = { ...good, days: [...good.days, rest, day("2027-05-03", "made-up-park", "1 h")] };
+    assert.match(
+      (await checkPlan(withRest as never)).comment,
+      /made-up-park: no such park/,
+      "rest days aren't checked; made-up parks are",
+    );
+    const finished = (await plan.finish!(withRest as never)) as any;
+    assert.equal(finished.days[0].link, "https://themeparkatlas.app/parks/alpha");
+    assert.equal(finished.days[1].link, null, "no link for a rest day");
+    assert.equal(finished.days[2].link, null, "no link for a park that doesn't exist");
+    assert.match(finished.notes.at(-1), /OpenStreetMap/);
+  });
+
   it("says so when a park doesn't exist, and links only to its own pages", async () => {
     assert.match((await run(d, "get_park", { parkSlug: "nowhere" })).error, /No park/);
     const r = await run(d, "search_parks", { country: "France" });

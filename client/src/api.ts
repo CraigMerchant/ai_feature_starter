@@ -149,6 +149,69 @@ export interface TaskResponse {
   latencyMs: number;
 }
 
+export type TaskEvent =
+  | { type: "step"; step: number }
+  | { type: "tool_start"; id: string; name: string; label: string | null; args: unknown }
+  | { type: "tool_end"; id: string; name: string; ms: number; error?: string };
+
+/** Runs a task and calls onEvent as it works. Resolves with the result. */
+export async function runTaskStream(
+  taskId: string,
+  input: string,
+  model: string | undefined,
+  onEvent: (event: TaskEvent) => void,
+  signal?: AbortSignal,
+): Promise<TaskResponse> {
+  const timeout = AbortSignal.timeout(TASK_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${withDomain(`/api/tasks/${encodeURIComponent(taskId)}/stream`)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+      body: JSON.stringify({ input, model }),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw new ApiError("Can't reach the API. Is the server running?", "network_error");
+  }
+  if (!res.ok || !res.body) {
+    const body = await res.json().catch(() => ({}));
+    throw new ApiError(body.error ?? `Request failed (${res.status})`, body.code ?? "http_error");
+  }
+  let result: TaskResponse | null = null;
+  await readEvents(res.body, (type, payload) => {
+    if (type === "done") result = payload as unknown as TaskResponse;
+    else if (type === "error")
+      throw new ApiError(String(payload.error ?? "Something went wrong."), String(payload.code ?? "stream_error"));
+    else onEvent(payload as TaskEvent);
+  });
+  if (!result) throw new ApiError("The server ended early.", "incomplete");
+  return result;
+}
+
+/** Reads server-sent events: each has an "event:" and a "data:" line, and ends with a blank line. */
+async function readEvents(body: ReadableStream, onEvent: (type: string, payload: Record<string, unknown>) => void) {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    let end: number;
+    while ((end = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const type = /^event: (.+)$/m.exec(block)?.[1];
+      const data = /^data: (.+)$/m.exec(block)?.[1];
+      if (type && data) onEvent(type, JSON.parse(data));
+    }
+  }
+}
+
+// A trip plan can take a couple of minutes; the server stops it at its own limit.
+const TASK_TIMEOUT_MS = 200_000;
+
 /** Runs one of the domain's tasks on one input. */
 export const runTask = (taskId: string, input: string, model?: string, signal?: AbortSignal) =>
   request<TaskResponse>(`/api/tasks/${encodeURIComponent(taskId)}`, {

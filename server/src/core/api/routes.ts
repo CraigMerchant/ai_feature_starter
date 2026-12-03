@@ -294,14 +294,12 @@ export function createRoutes(hosted: HostedDomain[]): Router {
     }
   });
 
-  // Runs one of the domain's tasks on one input, and returns the typed result.
-  router.post("/tasks/:task", async (req, res, next) => {
-    const h = pick(req, res);
-    if (!h) return;
-    const task = taskRunners.get(h.domain.id)?.get(req.params.task);
+  /** The task a request names, its checked input, or null after sending an error. */
+  function parseTask(req: Request, res: Response, h: HostedDomain) {
+    const task = taskRunners.get(h.domain.id)?.get(String(req.params.task));
     if (!task) {
       res.status(404).json({ error: `This assistant has no task "${req.params.task}".`, code: "unknown_task" });
-      return;
+      return null;
     }
     const parsed = TaskBody.safeParse(req.body);
     const limit = maxTaskInput(task.spec);
@@ -312,20 +310,27 @@ export function createRoutes(hosted: HostedDomain[]): Router {
           : (parsed.error.issues[0]?.message ?? "Invalid request"),
         code: "invalid_request",
       });
-      return;
+      return null;
     }
     if (parsed.data.model && !config.allowedModels().includes(parsed.data.model)) {
       res.status(400).json({ error: `Model not allowed: ${parsed.data.model}`, code: "model_not_allowed" });
-      return;
+      return null;
     }
-    if (!admit(res)) return;
+    return { task, ...parsed.data };
+  }
+
+  // Runs one of the domain's tasks on one input, and returns the typed result.
+  router.post("/tasks/:task", async (req, res, next) => {
+    const h = pick(req, res);
+    const body = h && parseTask(req, res, h);
+    if (!h || !body || !admit(res)) return;
     active++;
     const disconnected = new AbortController();
     res.on("close", () => !res.writableEnded && disconnected.abort());
     try {
       const started = Date.now();
-      const result = await task.run(parsed.data.input, {
-        model: parsed.data.model,
+      const result = await body.task.run(body.input, {
+        model: body.model,
         signal: disconnected.signal,
         user: userFor(h, req),
       });
@@ -335,6 +340,51 @@ export function createRoutes(hosted: HostedDomain[]): Router {
       next(err);
     } finally {
       active--;
+    }
+  });
+
+  // The same task, as server-sent events: step, tool_start and tool_end as they
+  // happen (see TaskEvent), then done with the full result, or error.
+  router.post("/tasks/:task/stream", async (req, res) => {
+    const h = pick(req, res);
+    const body = h && parseTask(req, res, h);
+    if (!h || !body || !admit(res)) return;
+    active++;
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    const send = (event: string, data: unknown) => {
+      if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    const heartbeat = setInterval(() => !res.writableEnded && res.write(": ping\n\n"), 15_000);
+    const disconnected = new AbortController();
+    res.on("close", () => disconnected.abort());
+    try {
+      const started = Date.now();
+      const result = await body.task.run(body.input, {
+        model: body.model,
+        signal: disconnected.signal,
+        user: userFor(h, req),
+        onEvent: (e) => send(e.type, e),
+      });
+      budget.record(result.usage.costUsd);
+      send("done", { ...shown(result), latencyMs: Date.now() - started });
+    } catch (err) {
+      console.error(err);
+      const upstream = typeof (err as { status?: unknown })?.status === "number";
+      send("error", {
+        error: upstream
+          ? "The model provider returned an error. Try again or pick another model."
+          : "Something went wrong.",
+        code: upstream ? "upstream_error" : "internal_error",
+      });
+    } finally {
+      active--;
+      clearInterval(heartbeat);
+      res.end();
     }
   });
 

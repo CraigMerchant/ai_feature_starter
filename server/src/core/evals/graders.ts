@@ -55,31 +55,68 @@ export async function correctness(args: EvalArgs) {
   return judge(question, out.answer, ref.criterion ?? "The answer is accurate and helpful.");
 }
 
+/**
+ * Asks the judge model whether an answer meets a criterion. The judge gives its
+ * verdict by calling a give_verdict tool, which works with any model that can
+ * call tools, so there's no free text to parse. It has room to think first
+ * (reasoning models use output tokens for that), and one retry. If it still
+ * gives no verdict, the case gets no score rather than a 0: a judge's failure
+ * isn't the answer's fault, so it mustn't count against the model being tested.
+ */
 export async function judge(question: string, answer: string, criterion: string, key = "correctness") {
   const judgeModel = resolveModel(config.judgeModel());
-  const completion = await judgeModel.client.chat.completions.create({
-    ...judgeModel.requestOptions,
-    model: judgeModel.model,
-    temperature: 0,
-    max_tokens: 300,
-    messages: [
-      {
-        role: "system",
-        content:
-          "You grade one assistant answer against one criterion. Judge only the criterion, not style. " +
-          'Reply with JSON only: {"pass": true|false, "reason": "<one sentence>"}',
-      },
-      { role: "user", content: `Question: ${question}\n\nCriterion: ${criterion}\n\nAnswer:\n${answer}` },
-    ],
-  });
-  const text = completion.choices[0]?.message?.content ?? "";
-  try {
-    const verdict = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
-    return { key, score: verdict.pass ? 1 : 0, comment: String(verdict.reason ?? "") };
-  } catch {
-    return { key, score: 0, comment: `Judge reply wasn't JSON: ${text.slice(0, 200)}` };
+  let problem = "";
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const completion = await judgeModel.client.chat.completions.create({
+        ...judgeModel.requestOptions,
+        model: judgeModel.model,
+        temperature: 0,
+        max_tokens: 1_500,
+        tools: [VERDICT_TOOL],
+        tool_choice: { type: "function", function: { name: VERDICT_TOOL.function.name } },
+        messages: [
+          {
+            role: "system",
+            content:
+              "You grade one assistant answer against one criterion. Judge only the criterion, not style. " +
+              "Give your verdict with give_verdict.",
+          },
+          { role: "user", content: `Question: ${question}\n\nCriterion: ${criterion}\n\nAnswer:\n${answer}` },
+        ],
+      });
+      const choice = completion.choices[0];
+      const call = choice?.message?.tool_calls?.find((c) => c.type === "function");
+      // A tool call, or, from a model that answered in text anyway, the JSON in it.
+      const raw = call?.type === "function" ? call.function.arguments : (choice?.message?.content ?? "");
+      const json = raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1);
+      const verdict = JSON.parse(json) as { pass?: unknown; reason?: unknown };
+      if (typeof verdict.pass !== "boolean") throw new Error("no pass/fail in the verdict");
+      return { key, score: verdict.pass ? 1 : 0, comment: String(verdict.reason ?? "") };
+    } catch (err) {
+      problem = err instanceof Error ? err.message : String(err);
+    }
   }
+  console.warn(`[judge] gave no verdict for "${question.slice(0, 60)}": ${problem}`);
+  return { key, comment: `Not scored: the judge (${config.judgeModel()}) gave no verdict (${problem.slice(0, 160)})` };
 }
+
+const VERDICT_TOOL = {
+  type: "function" as const,
+  function: {
+    name: "give_verdict",
+    description: "Gives the verdict on the answer.",
+    parameters: {
+      type: "object",
+      properties: {
+        pass: { type: "boolean", description: "Whether the answer meets the criterion" },
+        reason: { type: "string", description: "Why, in one sentence" },
+      },
+      required: ["pass", "reason"],
+      additionalProperties: false,
+    },
+  },
+};
 
 /**
  * Cases with mustCite: the answer links to one of those URLs, e.g. a data

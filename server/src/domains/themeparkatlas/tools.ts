@@ -24,7 +24,7 @@ const parkSummary = (p: Park) => ({
   url: parkUrl(p.Slug),
 });
 
-const searchParks = defineTool({
+export const searchParks = defineTool({
   name: "search_parks",
   label: "Searching parks",
   description:
@@ -53,7 +53,7 @@ const searchParks = defineTool({
   },
 });
 
-const getPark = defineTool({
+export const getPark = defineTool({
   name: "get_park",
   label: "Looking up the park",
   description:
@@ -90,7 +90,7 @@ const getPark = defineTool({
   },
 });
 
-const searchRides = defineTool({
+export const searchRides = defineTool({
   name: "search_rides",
   label: "Searching rides",
   description:
@@ -144,7 +144,7 @@ const searchRides = defineTool({
 type RideDetail = Record<string, any> & { Details?: Record<string, any> };
 const rideDetail = (rideSlug: string) => atlas<RideDetail>(`/rides/${encodeURIComponent(rideSlug)}`, 24 * 60);
 
-const getRide = defineTool({
+export const getRide = defineTool({
   name: "get_ride",
   label: "Looking up the ride",
   description:
@@ -195,7 +195,7 @@ const STATS = {
 /** Coasters in one country or park, ranked by fetching each one's stats (a few at a time, cached for a day). */
 const MAX_FAN_OUT = 150;
 
-const rankCoasters = defineTool({
+export const rankCoasters = defineTool({
   name: "rank_coasters",
   label: "Ranking roller coasters",
   description:
@@ -267,7 +267,7 @@ const rankCoasters = defineTool({
   },
 });
 
-const countryStats = defineTool({
+export const countryStats = defineTool({
   name: "country_stats",
   label: "Counting by country",
   description:
@@ -334,7 +334,7 @@ const day = (d: Record<string, any>) => ({
   holidays: (d.Holidays ?? []).map((h: Record<string, any>) => h.Name ?? h),
 });
 
-const getParkCalendar = defineTool({
+export const getParkCalendar = defineTool({
   name: "get_park_calendar",
   label: "Checking opening days",
   description:
@@ -362,7 +362,7 @@ const getParkCalendar = defineTool({
   },
 });
 
-const bestDays = defineTool({
+export const bestDays = defineTool({
   name: "best_days",
   label: "Finding the best days",
   description: "Finds the best days to visit a park in one month: open days with the lowest predicted crowds.",
@@ -386,7 +386,7 @@ const bestDays = defineTool({
   },
 });
 
-const getQueueTimes = defineTool({
+export const getQueueTimes = defineTool({
   name: "get_queue_times",
   label: "Checking live queue times",
   description:
@@ -429,7 +429,7 @@ const getQueueTimes = defineTool({
   },
 });
 
-const getTypicalWaits = defineTool({
+export const getTypicalWaits = defineTool({
   name: "get_typical_waits",
   label: "Checking typical waits",
   description:

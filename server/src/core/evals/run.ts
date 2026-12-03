@@ -80,7 +80,25 @@ for (const task of domain.tasks ?? []) {
     name: `${domain.id}-${task.id}`,
     datasetName: task.evals.datasetName,
     target: (model) => timed(async (inputs) => ({ ...(await run(String(inputs.input), { model })) })),
-    evaluators: [validOutput, fieldsCorrect, meetsCriterion, taskCost],
+    evaluators: [
+      validOutput,
+      fieldsCorrect,
+      meetsCriterion,
+      taskCost,
+      // The task's own checks in code, if it has any.
+      ...(task.evals.grade
+        ? [
+            async ({ inputs, outputs }: { inputs?: Record<string, unknown>; outputs: Record<string, unknown> }) => {
+              const output = (outputs as { output?: unknown }).output;
+              if (!output) return { key: "task_checks", score: 0, comment: "No valid result" };
+              return {
+                key: "task_checks",
+                ...(await task.evals!.grade!(output as never, String(inputs?.input ?? ""))),
+              };
+            },
+          ]
+        : []),
+    ],
   });
 }
 if (!suites.length) throw new Error(`Domain "${domain.id}" has no evals`);

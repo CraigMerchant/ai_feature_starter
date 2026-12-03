@@ -3,6 +3,7 @@ import { parkGuides } from "./documents.js";
 import { buildExamples } from "./evals/examples.js";
 import { systemPrompt } from "./prompt.js";
 import { tools } from "./tools.js";
+import { planTrip } from "./planner.js";
 
 // Questions about theme parks, rides and queues, answered from the public
 // ThemePark Atlas API (https://api.themeparkatlas.app): no database, no key.
@@ -11,6 +12,8 @@ const themeparkatlas: Domain = {
   name: "ThemePark Atlas assistant",
   systemPrompt,
   tools,
+  // Not a chat: a request in, a day-by-day plan out (see planner.ts).
+  tasks: [planTrip()],
   guard: {
     scope:
       "Theme parks and amusement parks anywhere: their rides and roller coasters (stats, records, manufacturers), " +
@@ -44,7 +47,8 @@ const themeparkatlas: Domain = {
   },
   ui: {
     title: "🎢 Ask ThemePark Atlas",
-    pattern: "On top of a company's own API: ten tools over a public API, with live queue times.",
+    pattern:
+      "On top of a company's own API: live queue times, and a trip planner that adds place search and driving times.",
     subtitle:
       "Questions about parks and roller coasters, answered from [ThemePark Atlas](https://themeparkatlas.app) data by open-source models.",
     placeholder: "e.g. What's the tallest wooden coaster in Europe?",

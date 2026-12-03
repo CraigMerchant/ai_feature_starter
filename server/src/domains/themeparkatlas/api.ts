@@ -15,6 +15,8 @@ export interface Park {
   CountryCode: string | null;
   City: string | null;
   Region: string | null;
+  Latitude: number | null;
+  Longitude: number | null;
   ParkType: string | null;
   OperatingStatus: string | null;
   AnnualVisitors: number | null;

@@ -14,6 +14,7 @@ const COLUMNS = [
   ["guard_correct", "Guard right"],
   ["cites_source", "Cites source"],
   ["valid_output", "Valid result"],
+  ["task_checks", "Checks in code"],
   ["finished", "Finished"],
 ] as const;
 
